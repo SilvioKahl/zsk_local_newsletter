@@ -1,0 +1,57 @@
+.local-zsk-local-newsletter-help {
+    max-width: 900px;
+}
+
+.local-zsk-local-newsletter-help h1 {
+    font-size: 1.5rem;
+    margin-bottom: 1rem;
+}
+
+.local-zsk-local-newsletter-help h2 {
+    font-size: 1.2rem;
+    margin-top: 1.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.local-zsk-local-newsletter-help table {
+    margin: 1rem 0;
+}
+
+.local-zsk-local-newsletter-consent-modal {
+    z-index: 1060;
+}
+
+.local-zsk-local-newsletter-consent-backdrop {
+    z-index: 1050;
+}
+
+.local-zsk-local-newsletter-consent-modal .modal-footer .btn {
+    margin: 0.25rem;
+}
+
+.local-zsk-local-newsletter-manage-recipients-filter .form-control {
+    max-width: 20rem;
+}
+
+.local-zsk-local-newsletter-manage-recipients-table .local-zsk-local-newsletter-secondary-action {
+    font-size: 0.875rem;
+    white-space: nowrap;
+}
+
+.local-zsk-local-newsletter-status-blocked {
+    font-weight: 600;
+}
+
+.local-zsk-local-newsletter-design-preview,
+.local-zsk-local-newsletter-compose-preview {
+    max-width: 720px;
+    overflow-x: auto;
+}
+
+.local-zsk-local-newsletter-design-preview img,
+.local-zsk-local-newsletter-compose-preview img {
+    max-width: 100%;
+    height: auto;
+}
+
+
