@@ -54,4 +54,98 @@
     height: auto;
 }
 
+.local-zsk-nl-design-builder {
+    max-width: 1100px;
+}
+
+.local-zsk-nl-db-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr);
+    gap: 1rem;
+}
+
+@media (max-width: 900px) {
+    .local-zsk-nl-db-layout {
+        grid-template-columns: 1fr;
+    }
+}
+
+.local-zsk-nl-db-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 120px;
+}
+
+.local-zsk-nl-db-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.7rem;
+    background: #fff;
+    border: 1px solid #ced4da;
+    border-radius: 0.35rem;
+    cursor: pointer;
+}
+
+.local-zsk-nl-db-item.is-selected {
+    border-color: #0d6efd;
+    box-shadow: 0 0 0 1px #0d6efd;
+}
+
+.local-zsk-nl-db-item.is-dragging {
+    opacity: 0.55;
+}
+
+.local-zsk-nl-db-item.is-dragover {
+    border-style: dashed;
+    border-color: #0d6efd;
+}
+
+.local-zsk-nl-db-item-main {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.local-zsk-nl-db-handle {
+    color: #6c757d;
+    cursor: grab;
+    user-select: none;
+}
+
+.local-zsk-nl-db-type {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.local-zsk-nl-db-summary {
+    color: #6c757d;
+    font-size: 0.875rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.local-zsk-nl-db-item-actions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.local-zsk-nl-db-item-actions .btn {
+    padding: 0.1rem 0.35rem;
+    line-height: 1.2;
+}
+
+.local-zsk-nl-db-settings,
+.local-zsk-nl-db-inspector {
+    background: #fff;
+    border: 1px solid #ced4da;
+    border-radius: 0.35rem;
+    padding: 0.75rem;
+}
+
 

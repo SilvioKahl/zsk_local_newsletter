@@ -68,11 +68,39 @@ HTML;
     }
 
     /**
+     * Resolve theme id (active when null/0).
+     *
+     * @param int|null $themeid
+     * @return int
+     */
+    public static function resolve_themeid(?int $themeid = null): int {
+        if ($themeid && $themeid > 0) {
+            return $themeid;
+        }
+        if (theme_repository::table_exists()) {
+            return theme_repository::get_active_id();
+        }
+        return 0;
+    }
+
+    /**
      * Stored design HTML or default.
      *
+     * @param int|null $themeid
      * @return string
      */
-    public static function get_html(): string {
+    public static function get_html(?int $themeid = null): string {
+        if (theme_repository::table_exists()) {
+            theme_repository::ensure_ready();
+            $themeid = self::resolve_themeid($themeid);
+            if ($themeid > 0) {
+                $theme = theme_repository::get($themeid);
+                if (trim((string) $theme->html) !== '') {
+                    return (string) $theme->html;
+                }
+            }
+        }
+
         $html = get_config('local_zsk_local_newsletter', 'design_html');
         if ($html === false || $html === null || trim((string) $html) === '') {
             return self::default_html();
@@ -81,11 +109,20 @@ HTML;
     }
 
     /**
-     * Manual logo URL from settings (optional override).
+     * Manual logo URL from theme / settings (optional override).
      *
+     * @param int|null $themeid
      * @return string
      */
-    public static function get_manual_logourl(): string {
+    public static function get_manual_logourl(?int $themeid = null): string {
+        if (theme_repository::table_exists()) {
+            theme_repository::ensure_ready();
+            $themeid = self::resolve_themeid($themeid);
+            if ($themeid > 0) {
+                $theme = theme_repository::get($themeid);
+                return trim((string) ($theme->logourl ?? ''));
+            }
+        }
         $url = get_config('local_zsk_local_newsletter', 'design_logourl');
         return is_string($url) ? trim($url) : '';
     }
@@ -93,17 +130,41 @@ HTML;
     /**
      * Absolute logo URL: manual config first, else uploaded file.
      *
+     * @param int|null $themeid
      * @return string Empty if none.
      */
-    public static function get_logourl(): string {
-        $manual = self::get_manual_logourl();
+    public static function get_logourl(?int $themeid = null): string {
+        $manual = self::get_manual_logourl($themeid);
         if ($manual !== '') {
             return $manual;
         }
 
+        $itemid = 0;
+        if (theme_repository::table_exists()) {
+            $itemid = self::resolve_themeid($themeid);
+        }
+
         $context = \context_system::instance();
         $fs = get_file_storage();
-        $files = $fs->get_area_files($context->id, 'local_zsk_local_newsletter', self::FILEAREA_LOGO, 0, 'itemid, filepath, filename', false);
+        $files = $fs->get_area_files(
+            $context->id,
+            'local_zsk_local_newsletter',
+            self::FILEAREA_LOGO,
+            $itemid,
+            'itemid, filepath, filename',
+            false
+        );
+        if (empty($files) && $itemid > 0) {
+            // Legacy fallback: itemid 0.
+            $files = $fs->get_area_files(
+                $context->id,
+                'local_zsk_local_newsletter',
+                self::FILEAREA_LOGO,
+                0,
+                'itemid, filepath, filename',
+                false
+            );
+        }
         if (empty($files)) {
             return '';
         }
@@ -125,18 +186,19 @@ HTML;
      *
      * @param string $headline Plain headline (escaped into HTML).
      * @param string $bodyhtml Message HTML (may contain images).
+     * @param int|null $themeid
      * @return string
      */
-    public static function apply(string $headline, string $bodyhtml): string {
+    public static function apply(string $headline, string $bodyhtml, ?int $themeid = null): string {
         global $CFG;
 
-        $logourl = self::get_logourl();
+        $logourl = self::get_logourl($themeid);
         $logohtml = '';
         if ($logourl !== '') {
             $logohtml = '<img src="' . s($logourl) . '" alt="" style="max-width:240px;height:auto;border:0;" />';
         }
 
-        $template = self::normalize_placeholders(self::get_html());
+        $template = self::normalize_placeholders(self::get_html($themeid));
         $headlinehtml = s($headline);
         $sitename = format_string($CFG->fullname);
         $siteurl = $CFG->wwwroot;
@@ -194,10 +256,11 @@ HTML;
     /**
      * Whether the current design contains a body placeholder.
      *
+     * @param int|null $themeid
      * @return bool
      */
-    public static function has_body_placeholder(): bool {
-        $html = self::normalize_placeholders(self::get_html());
+    public static function has_body_placeholder(?int $themeid = null): bool {
+        $html = self::normalize_placeholders(self::get_html($themeid));
         return strpos($html, '{body}') !== false || strpos($html, '{{body}}') !== false;
     }
 
@@ -414,10 +477,11 @@ HTML;
      *
      * @param string $headline
      * @param string $bodyhtml
+     * @param int|null $themeid
      * @return array{0: string, 1: string}
      */
-    public static function render_message(string $headline, string $bodyhtml): array {
-        $html = self::apply($headline, $bodyhtml);
+    public static function render_message(string $headline, string $bodyhtml, ?int $themeid = null): array {
+        $html = self::apply($headline, $bodyhtml, $themeid);
         $plain = $headline . "\n\n" . html_to_text($bodyhtml);
         return [$html, $plain];
     }

@@ -885,6 +885,7 @@ function local_zsk_local_newsletter_doc_is_public(string $doc): bool {
 function local_zsk_local_newsletter_seed_config_defaults(): int {
     $defaults = [
         'email_delivery_enabled' => '1',
+        'image_embed_mode' => 'cid',
         'shownavigation' => '1',
         'accessmode_nav' => '0',
         'accessmode_send' => '0',

@@ -27,6 +27,7 @@ require_once($CFG->libdir . '/filelib.php');
 
 use local_zsk_local_newsletter\form\compose_form;
 use local_zsk_local_newsletter\local\design;
+use local_zsk_local_newsletter\local\theme_repository;
 use local_zsk_local_newsletter\mailer;
 use local_zsk_local_newsletter\recipient_filter;
 
@@ -42,6 +43,15 @@ $PAGE->set_heading(get_string('compose_title', 'local_zsk_local_newsletter'));
 
 global $DB, $USER;
 
+theme_repository::ensure_ready();
+$themes = theme_repository::get_menu();
+$activethemeid = theme_repository::get_active_id();
+foreach ($themes as $id => $name) {
+    if ((int) $id === $activethemeid) {
+        $themes[$id] = $name . ' (' . get_string('theme_is_active', 'local_zsk_local_newsletter') . ')';
+    }
+}
+
 $footers = [];
 foreach ($DB->get_records('local_zsk_local_newsletter_footer', null, 'name ASC') as $footer) {
     $footers[$footer->id] = $footer->name;
@@ -52,7 +62,12 @@ $editoroptions = design::compose_editor_options($context);
 $draftid = file_get_submitted_draft_itemid('body');
 file_prepare_draft_area($draftid, $context->id, 'local_zsk_local_newsletter', design::FILEAREA_MESSAGE, 0, $editoroptions);
 
-$form = new compose_form(null, ['footers' => $footers, 'editoroptions' => $editoroptions]);
+$form = new compose_form(null, [
+    'footers' => $footers,
+    'editoroptions' => $editoroptions,
+    'themes' => $themes,
+    'defaultthemeid' => $activethemeid,
+]);
 
 if ($form->is_cancelled()) {
     redirect(new moodle_url('/local/zsk_local_newsletter/index.php'));
@@ -71,18 +86,18 @@ $build_message = static function(\stdClass $data, bool $fortest = false): array 
     $draftid = (int) ($data->body['itemid'] ?? 0);
     $bodyraw = (string) ($data->body['text'] ?? '');
     $headline = trim((string) ($data->headline ?? ''));
+    $themeid = (int) ($data->themeid ?? 0);
 
     if ($fortest) {
         $itemid = (int) $USER->id;
         $filearea = design::FILEAREA_MESSAGE_TEST;
     } else {
-        // Unique item id for queued message images (pluginfile URLs stay valid).
         $itemid = (int) (microtime(true) * 1000) + random_int(0, 999);
         $filearea = design::FILEAREA_MESSAGE;
     }
 
     $bodyhtml = design::persist_body_images($bodyraw, $draftid, $itemid, $filearea);
-    [$html, $plain] = design::render_message($headline, $bodyhtml);
+    [$html, $plain] = design::render_message($headline, $bodyhtml, $themeid);
     return mailer::append_footer($html, $plain, (int) ($data->footerid ?? 0));
 };
 
@@ -100,12 +115,13 @@ if ($data = $form->get_data()) {
         );
     }
 
-    $redisplaycompose = function($recipientcount = null, $previewhtml = null) use ($OUTPUT, $form, $data, $navextra) {
+    $redisplaycompose = function($recipientcount = null, $previewhtml = null) use ($OUTPUT, $form, $data, $navextra, $activethemeid) {
         $toform = (object) [
             'subject' => $data->subject,
             'headline' => $data->headline,
             'body' => $data->body,
             'footerid' => $data->footerid,
+            'themeid' => $data->themeid ?? $activethemeid,
             'includepatterns' => $data->includepatterns,
             'excludepatterns' => $data->excludepatterns,
         ];
@@ -146,7 +162,11 @@ if ($data = $form->get_data()) {
             'draft',
             $draftid
         );
-        [$previewhtml] = design::render_message(trim((string) $data->headline), $bodypreview);
+        [$previewhtml] = design::render_message(
+            trim((string) $data->headline),
+            $bodypreview,
+            (int) ($data->themeid ?? 0)
+        );
         [$previewhtml] = mailer::append_footer($previewhtml, '', (int) $data->footerid);
         $redisplaycompose($count, $previewhtml);
     }
@@ -194,6 +214,7 @@ if (local_zsk_local_newsletter_user_can_manage()) {
 
 if (!$form->is_submitted()) {
     $form->set_data((object) [
+        'themeid' => $activethemeid,
         'body' => [
             'text' => '',
             'format' => FORMAT_HTML,

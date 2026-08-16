@@ -48,6 +48,17 @@ if ($hassiteconfig) {
         1
     ));
 
+    $settings->add(new admin_setting_configselect(
+        'local_zsk_local_newsletter/image_embed_mode',
+        get_string('image_embed_mode', 'local_zsk_local_newsletter'),
+        get_string('image_embed_mode_desc', 'local_zsk_local_newsletter'),
+        'cid',
+        [
+            'cid' => get_string('image_embed_mode_cid', 'local_zsk_local_newsletter'),
+            'url' => get_string('image_embed_mode_url', 'local_zsk_local_newsletter'),
+        ]
+    ));
+
     $settings->add(new admin_setting_heading(
         'local_zsk_local_newsletter/access_heading',
         get_string('settings_access_heading', 'local_zsk_local_newsletter'),

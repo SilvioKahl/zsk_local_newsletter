@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Manage newsletter design mask (HTML template).
+ * Manage newsletter design themes (drag&drop builder + HTML).
  *
  * @package    local_zsk_local_newsletter
  * @copyright  2025 Silvio Kuhn
@@ -27,18 +27,55 @@ require_once($CFG->libdir . '/filelib.php');
 
 use local_zsk_local_newsletter\form\design_form;
 use local_zsk_local_newsletter\local\design;
+use local_zsk_local_newsletter\local\design_builder;
+use local_zsk_local_newsletter\local\theme_repository;
 
 require_login();
 local_zsk_local_newsletter_require_manage();
 
 $context = context_system::instance();
+theme_repository::ensure_ready();
+
+$themeid = optional_param('themeid', 0, PARAM_INT);
+$action = optional_param('action', '', PARAM_ALPHA);
+
 $PAGE->set_context($context);
-$PAGE->set_url(new moodle_url('/local/zsk_local_newsletter/design.php'));
+$PAGE->set_url(new moodle_url('/local/zsk_local_newsletter/design.php', $themeid ? ['themeid' => $themeid] : []));
 $PAGE->set_pagelayout('admin');
 $PAGE->set_title(get_string('design_title', 'local_zsk_local_newsletter'));
 $PAGE->set_heading(get_string('design_title', 'local_zsk_local_newsletter'));
 
-global $CFG;
+global $CFG, $SITE;
+
+if ($action !== '' && confirm_sesskey()) {
+    try {
+        if ($action === 'activate' && $themeid > 0) {
+            theme_repository::set_active($themeid);
+            \core\notification::success(get_string('theme_activated', 'local_zsk_local_newsletter'));
+        } else if ($action === 'create') {
+            $themeid = theme_repository::create(get_string('theme_untitled', 'local_zsk_local_newsletter'));
+            \core\notification::success(get_string('theme_created', 'local_zsk_local_newsletter'));
+        } else if ($action === 'duplicate' && $themeid > 0) {
+            $source = theme_repository::get($themeid);
+            $themeid = theme_repository::create($source->name . ' (Copy)', $themeid);
+            \core\notification::success(get_string('theme_duplicated', 'local_zsk_local_newsletter'));
+        } else if ($action === 'delete' && $themeid > 0) {
+            theme_repository::delete($themeid);
+            $themeid = theme_repository::get_active_id();
+            \core\notification::success(get_string('theme_deleted', 'local_zsk_local_newsletter'));
+        }
+    } catch (moodle_exception $e) {
+        \core\notification::error($e->getMessage());
+        $themeid = theme_repository::get_active_id();
+    }
+    redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
+}
+
+if ($themeid <= 0 || !array_key_exists($themeid, theme_repository::get_menu())) {
+    $themeid = theme_repository::get_active_id();
+}
+$theme = theme_repository::get($themeid);
+$activeid = theme_repository::get_active_id();
 
 $filemanageroptions = [
     'subdirs' => 0,
@@ -55,13 +92,31 @@ file_prepare_draft_area(
     $context->id,
     'local_zsk_local_newsletter',
     design::FILEAREA_LOGO,
-    0,
+    $themeid,
     $filemanageroptions
 );
 
+$doc = null;
+$preservehtml = false;
+$storedblocks = trim((string) ($theme->blocks ?? ''));
+if ($storedblocks !== '') {
+    $doc = design_builder::get_document($themeid);
+} else {
+    $currenthtml = trim((string) $theme->html);
+    $defaultrendered = trim(design_builder::render_html(design_builder::default_document()));
+    $defaulthtml = trim(design::default_html());
+    $doc = design_builder::default_document();
+    if ($currenthtml !== '' && $currenthtml !== $defaulthtml && $currenthtml !== $defaultrendered) {
+        $preservehtml = true;
+    }
+}
+
 $form->set_data((object) [
-    'design_html' => design::get_html(),
-    'design_logourl' => design::get_manual_logourl(),
+    'themeid' => $themeid,
+    'theme_name' => $theme->name,
+    'design_html' => design::get_html($themeid),
+    'design_blocks' => $preservehtml ? '' : json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    'design_logourl' => design::get_manual_logourl($themeid),
     'design_logo' => $draftid,
 ]);
 
@@ -71,28 +126,52 @@ if ($form->is_cancelled()) {
 
 if ($data = $form->get_data()) {
     require_sesskey();
+    $themeid = (int) ($data->themeid ?? $themeid);
 
     if (!empty($data->resetdefault)) {
-        set_config('design_html', design::default_html(), 'local_zsk_local_newsletter');
+        $defaultdoc = design_builder::default_document();
+        design_builder::save_document($defaultdoc, $themeid);
         \core\notification::success(get_string('design_reset_done', 'local_zsk_local_newsletter'));
-        redirect(new moodle_url('/local/zsk_local_newsletter/design.php'));
+        redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
     }
 
-    $html = isset($data->design_html) ? (string) $data->design_html : '';
-    if (trim($html) === '') {
-        $html = design::default_html();
+    $name = trim((string) ($data->theme_name ?? ''));
+    if ($name === '') {
+        $name = get_string('theme_untitled', 'local_zsk_local_newsletter');
     }
-    set_config('design_html', $html, 'local_zsk_local_newsletter');
+
+    $doc = null;
+    if (!empty($data->design_blocks)) {
+        $doc = design_builder::decode_json((string) $data->design_blocks);
+    }
+
+    if ($doc !== null) {
+        design_builder::save_document($doc, $themeid);
+        $html = design_builder::render_html($doc);
+    } else {
+        $html = isset($data->design_html) ? (string) $data->design_html : '';
+        if (trim($html) === '') {
+            $html = design::default_html();
+        }
+        theme_repository::update($themeid, [
+            'html' => $html,
+            'blocks' => '',
+        ]);
+    }
 
     $logourl = isset($data->design_logourl) ? trim((string) $data->design_logourl) : '';
-    set_config('design_logourl', $logourl, 'local_zsk_local_newsletter');
+    theme_repository::update($themeid, [
+        'name' => $name,
+        'logourl' => $logourl,
+        'html' => $html,
+    ]);
 
     file_save_draft_area_files(
         $data->design_logo,
         $context->id,
         'local_zsk_local_newsletter',
         design::FILEAREA_LOGO,
-        0,
+        $themeid,
         $filemanageroptions
     );
 
@@ -105,7 +184,7 @@ if ($data = $form->get_data()) {
     }
 
     \core\notification::success(get_string('design_saved', 'local_zsk_local_newsletter'));
-    redirect(new moodle_url('/local/zsk_local_newsletter/design.php'));
+    redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
 }
 
 echo $OUTPUT->header();
@@ -117,13 +196,194 @@ echo html_writer::div(
     'mb-3'
 );
 
-$preview = design::apply(
-    get_string('design_preview_headline', 'local_zsk_local_newsletter'),
-    get_string('design_preview_body', 'local_zsk_local_newsletter')
+// Theme toolbar.
+$menu = theme_repository::get_menu();
+$themelinks = [];
+foreach ($menu as $id => $label) {
+    $name = format_string($label);
+    if ((int) $id === $activeid) {
+        $name .= ' ★';
+    }
+    $class = ((int) $id === $themeid) ? 'btn btn-sm btn-primary mr-1 mb-1' : 'btn btn-sm btn-outline-secondary mr-1 mb-1';
+    $themelinks[] = html_writer::link(
+        new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $id]),
+        $name,
+        ['class' => $class]
+    );
+}
+echo html_writer::div(
+    html_writer::tag('strong', get_string('theme_list', 'local_zsk_local_newsletter') . ': ') .
+    implode('', $themelinks),
+    'mb-2'
 );
-echo html_writer::tag('h3', get_string('design_preview', 'local_zsk_local_newsletter'));
-echo html_writer::div($preview, 'local-zsk-local-newsletter-design-preview border p-3 mb-4 bg-white');
 
+$actions = [];
+$actions[] = html_writer::link(
+    new moodle_url('/local/zsk_local_newsletter/design.php', ['action' => 'create', 'sesskey' => sesskey()]),
+    get_string('theme_create', 'local_zsk_local_newsletter'),
+    ['class' => 'btn btn-sm btn-secondary mr-1 mb-1']
+);
+$actions[] = html_writer::link(
+    new moodle_url('/local/zsk_local_newsletter/design.php', [
+        'action' => 'duplicate', 'themeid' => $themeid, 'sesskey' => sesskey(),
+    ]),
+    get_string('theme_duplicate', 'local_zsk_local_newsletter'),
+    ['class' => 'btn btn-sm btn-secondary mr-1 mb-1']
+);
+if ($themeid !== $activeid) {
+    $actions[] = html_writer::link(
+        new moodle_url('/local/zsk_local_newsletter/design.php', [
+            'action' => 'activate', 'themeid' => $themeid, 'sesskey' => sesskey(),
+        ]),
+        get_string('theme_activate', 'local_zsk_local_newsletter'),
+        ['class' => 'btn btn-sm btn-success mr-1 mb-1']
+    );
+} else {
+    $actions[] = html_writer::span(
+        get_string('theme_is_active', 'local_zsk_local_newsletter'),
+        'badge badge-success mr-1 mb-1'
+    );
+}
+if (count($menu) > 1) {
+    $actions[] = html_writer::link(
+        new moodle_url('/local/zsk_local_newsletter/design.php', [
+            'action' => 'delete', 'themeid' => $themeid, 'sesskey' => sesskey(),
+        ]),
+        get_string('theme_delete', 'local_zsk_local_newsletter'),
+        [
+            'class' => 'btn btn-sm btn-outline-danger mr-1 mb-1',
+            'onclick' => 'return confirm(' . json_encode(get_string('theme_delete_confirm', 'local_zsk_local_newsletter')) . ');',
+        ]
+    );
+}
+echo html_writer::div(implode('', $actions), 'mb-3');
+
+$previewid = 'local-zsk-nl-design-preview';
+echo html_writer::tag('h3', get_string('design_preview', 'local_zsk_local_newsletter'));
+echo html_writer::div('', 'local-zsk-local-newsletter-design-preview border p-3 mb-4 bg-white', ['id' => $previewid]);
+
+echo html_writer::tag('h3', get_string('design_builder_title', 'local_zsk_local_newsletter'));
+
+if ($preservehtml) {
+    echo $OUTPUT->notification(get_string('design_legacy_html_notice', 'local_zsk_local_newsletter'), 'info');
+}
+
+$blocktypes = [
+    'logo', 'headline', 'body', 'text', 'image', 'button', 'spacer', 'divider', 'siteinfo',
+];
+$palette = '';
+foreach ($blocktypes as $type) {
+    $palette .= html_writer::tag(
+        'button',
+        get_string('design_block_' . $type, 'local_zsk_local_newsletter'),
+        [
+            'type' => 'button',
+            'class' => 'btn btn-sm btn-outline-secondary mr-1 mb-1',
+            'data-add-block' => $type,
+        ]
+    );
+}
+
+$builderhtml = html_writer::div($palette, 'local-zsk-nl-db-palette mb-3');
+$builderhtml .= html_writer::start_div('local-zsk-nl-db-layout');
+$builderhtml .= html_writer::div(
+    html_writer::tag('h4', get_string('design_builder_canvas', 'local_zsk_local_newsletter'), ['class' => 'h6']) .
+    html_writer::div('', 'local-zsk-nl-db-list', ['data-role' => 'block-list']),
+    'local-zsk-nl-db-canvas'
+);
+$builderhtml .= html_writer::start_div('local-zsk-nl-db-side');
+$builderhtml .= html_writer::div(
+    html_writer::tag('h4', get_string('design_builder_settings', 'local_zsk_local_newsletter'), ['class' => 'h6']) .
+    html_writer::div(
+        '<div class="mb-2"><label class="form-label">' . get_string('design_field_outerbg', 'local_zsk_local_newsletter') .
+        '</label><input class="form-control form-control-sm" type="color" name="outerBg" /></div>' .
+        '<div class="mb-2"><label class="form-label">' . get_string('design_field_contentbg', 'local_zsk_local_newsletter') .
+        '</label><input class="form-control form-control-sm" type="color" name="contentBg" /></div>' .
+        '<div class="mb-2"><label class="form-label">' . get_string('design_field_width', 'local_zsk_local_newsletter') .
+        '</label><input class="form-control form-control-sm" type="number" name="contentWidth" min="320" max="800" /></div>' .
+        '<div class="mb-2"><label class="form-label">' . get_string('design_field_font', 'local_zsk_local_newsletter') .
+        '</label><input class="form-control form-control-sm" type="text" name="fontFamily" /></div>',
+        '',
+        ['data-role' => 'settings']
+    ),
+    'local-zsk-nl-db-settings mb-3'
+);
+$builderhtml .= html_writer::div(
+    html_writer::tag('h4', get_string('design_builder_inspector', 'local_zsk_local_newsletter'), ['class' => 'h6']) .
+    html_writer::div('', '', ['data-role' => 'inspector']),
+    'local-zsk-nl-db-inspector'
+);
+$builderhtml .= html_writer::end_div();
+$builderhtml .= html_writer::end_div();
+
+$builderhtml .= html_writer::tag(
+    'button',
+    get_string('design_toggle_html', 'local_zsk_local_newsletter'),
+    [
+        'type' => 'button',
+        'class' => 'btn btn-link btn-sm px-0 mt-2',
+        'data-role' => 'toggle-html',
+        'aria-expanded' => 'false',
+    ]
+);
+
+echo html_writer::div($builderhtml, 'local-zsk-nl-design-builder border rounded p-3 mb-3 bg-light', [
+    'id' => 'local-zsk-nl-design-builder',
+]);
+
+echo html_writer::start_div('d-none mb-3', ['id' => 'local-zsk-nl-design-advanced']);
 echo html_writer::tag('h3', get_string('design_edit', 'local_zsk_local_newsletter'));
+echo html_writer::end_div();
+
 $form->display();
+
+$strings = [
+    'block_logo' => get_string('design_block_logo', 'local_zsk_local_newsletter'),
+    'block_headline' => get_string('design_block_headline', 'local_zsk_local_newsletter'),
+    'block_body' => get_string('design_block_body', 'local_zsk_local_newsletter'),
+    'block_text' => get_string('design_block_text', 'local_zsk_local_newsletter'),
+    'block_image' => get_string('design_block_image', 'local_zsk_local_newsletter'),
+    'block_button' => get_string('design_block_button', 'local_zsk_local_newsletter'),
+    'block_spacer' => get_string('design_block_spacer', 'local_zsk_local_newsletter'),
+    'block_divider' => get_string('design_block_divider', 'local_zsk_local_newsletter'),
+    'block_siteinfo' => get_string('design_block_siteinfo', 'local_zsk_local_newsletter'),
+    'block_image_empty' => get_string('design_block_image_empty', 'local_zsk_local_newsletter'),
+    'drag_hint' => get_string('design_drag_hint', 'local_zsk_local_newsletter'),
+    'select_block' => get_string('design_select_block', 'local_zsk_local_newsletter'),
+    'field_align' => get_string('design_field_align', 'local_zsk_local_newsletter'),
+    'field_padding' => get_string('design_field_padding', 'local_zsk_local_newsletter'),
+    'field_color' => get_string('design_field_color', 'local_zsk_local_newsletter'),
+    'field_size' => get_string('design_field_size', 'local_zsk_local_newsletter'),
+    'field_html' => get_string('design_field_html', 'local_zsk_local_newsletter'),
+    'field_url' => get_string('design_field_url', 'local_zsk_local_newsletter'),
+    'field_alt' => get_string('design_field_alt', 'local_zsk_local_newsletter'),
+    'field_width' => get_string('design_field_imgwidth', 'local_zsk_local_newsletter'),
+    'field_label' => get_string('design_field_label', 'local_zsk_local_newsletter'),
+    'field_bg' => get_string('design_field_bg', 'local_zsk_local_newsletter'),
+    'field_height' => get_string('design_field_height', 'local_zsk_local_newsletter'),
+    'field_bordertop' => get_string('design_field_bordertop', 'local_zsk_local_newsletter'),
+    'help_logo' => get_string('design_help_logo_block', 'local_zsk_local_newsletter'),
+    'align_left' => get_string('design_align_left', 'local_zsk_local_newsletter'),
+    'align_center' => get_string('design_align_center', 'local_zsk_local_newsletter'),
+    'align_right' => get_string('design_align_right', 'local_zsk_local_newsletter'),
+];
+
+$PAGE->requires->js_call_amd('local_zsk_local_newsletter/design_builder', 'init', [[
+    'rootId' => 'local-zsk-nl-design-builder',
+    'previewId' => $previewid,
+    'jsonFieldId' => 'id_design_blocks',
+    'htmlFieldId' => 'id_design_html',
+    'advancedId' => 'local-zsk-nl-design-advanced',
+    'document' => $doc,
+    'preserveHtml' => $preservehtml,
+    'strings' => $strings,
+    'samples' => [
+        'headline' => get_string('design_preview_headline', 'local_zsk_local_newsletter'),
+        'body' => get_string('design_preview_body', 'local_zsk_local_newsletter'),
+        'sitename' => format_string($SITE->fullname),
+        'siteurl' => $CFG->wwwroot,
+        'logourl' => design::get_logourl($themeid),
+    ],
+]]);
+
 echo $OUTPUT->footer();

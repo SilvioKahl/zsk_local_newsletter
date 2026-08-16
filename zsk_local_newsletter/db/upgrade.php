@@ -228,5 +228,40 @@ function xmldb_local_zsk_local_newsletter_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2025070913, 'local', 'zsk_local_newsletter');
     }
 
+    if ($oldversion < 2025070914) {
+        // Drag-and-drop design builder (design_blocks JSON → HTML mask).
+        upgrade_plugin_savepoint(true, 2025070914, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025070915) {
+        global $DB;
+        $dbman = $DB->get_manager();
+
+        $table = new xmldb_table('local_zsk_local_newsletter_theme');
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+            $table->add_field('name', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('html', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+            $table->add_field('blocks', XMLDB_TYPE_TEXT, null, null, null, null, null);
+            $table->add_field('logourl', XMLDB_TYPE_CHAR, '500', null, null, null, null);
+            $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+
+            $dbman->create_table($table);
+        }
+
+        // Prefer __DIR__ (no global $CFG needed) during upgrade bootstrap.
+        require_once(__DIR__ . '/../classes/local/theme_repository.php');
+        \local_zsk_local_newsletter\local\theme_repository::ensure_ready();
+
+        if (get_config('local_zsk_local_newsletter', 'image_embed_mode') === false) {
+            set_config('image_embed_mode', 'cid', 'local_zsk_local_newsletter');
+        }
+
+        upgrade_plugin_savepoint(true, 2025070915, 'local', 'zsk_local_newsletter');
+    }
+
     return true;
 }

@@ -25,6 +25,8 @@ namespace local_zsk_local_newsletter;
 
 defined('MOODLE_INTERNAL') || die();
 
+use local_zsk_local_newsletter\local\cid_embed;
+
 /**
  * Send a single newsletter message to one user.
  */
@@ -50,19 +52,92 @@ class mailer {
         $html = $bodyhtml . local_zsk_local_newsletter_optout_html($userid);
         $plain = $bodyplain . "\n\n" . local_zsk_local_newsletter_optout_plain($userid);
 
-        // Clone so custom headers do not stick on the real user object.
+        [$html, $embeds] = cid_embed::prepare($html);
+
         $touser = clone $user;
         $unsuburl = local_zsk_local_newsletter_unsubscribe_url($userid)->out(false);
-        $touser->customheaders = array_values(array_filter([
+        $headers = array_values(array_filter([
             'List-Unsubscribe: <' . $unsuburl . '>',
             'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
-            // Brevo / Sendinblue SMTP: disable click+open tracking so unsubscribe URLs stay intact.
             'X-Mailin-Track: false',
             'X-Mailin-Track-Clicks: false',
             'X-Mailin-Track-Opens: false',
         ]));
+        $touser->customheaders = $headers;
+
+        if (!empty($embeds)) {
+            return self::send_with_cid($touser, self::get_from_user(), $subject, $plain, $html, $embeds, $headers);
+        }
 
         return (bool) email_to_user($touser, self::get_from_user(), $subject, $plain, $html);
+    }
+
+    /**
+     * Send via PHPMailer with inline CID images.
+     *
+     * @param \stdClass $touser
+     * @param \stdClass $from
+     * @param string $subject
+     * @param string $plain
+     * @param string $html
+     * @param array $embeds
+     * @param string[] $headers
+     * @return bool
+     */
+    protected static function send_with_cid(
+        \stdClass $touser,
+        \stdClass $from,
+        string $subject,
+        string $plain,
+        string $html,
+        array $embeds,
+        array $headers
+    ): bool {
+        global $CFG;
+
+        if (empty($touser->email) || over_bounce_threshold($touser)) {
+            return false;
+        }
+
+        $mail = get_mailer();
+
+        try {
+            $mail->Sender = !empty($CFG->bouncehandler) ? $CFG->bouncehandler : $CFG->noreplyaddress;
+            $mail->From = $CFG->noreplyaddress;
+            $mail->FromName = fullname($from);
+            $mail->addAddress($touser->email, fullname($touser));
+            $mail->Subject = substr($subject, 0, 900);
+            $mail->isHTML(true);
+            $mail->Body = $html;
+            $mail->AltBody = $plain;
+
+            foreach ($headers as $header) {
+                if (strpos($header, ':') === false) {
+                    continue;
+                }
+                [$hname, $hvalue] = explode(':', $header, 2);
+                $mail->addCustomHeader(trim($hname), trim($hvalue));
+            }
+
+            foreach ($embeds as $embed) {
+                $mail->addStringEmbeddedImage(
+                    $embed['content'],
+                    $embed['cid'],
+                    $embed['filename'],
+                    'base64',
+                    $embed['mimetype']
+                );
+            }
+
+            $result = $mail->send();
+            if (!$result) {
+                debugging('Newsletter CID mail failed: ' . $mail->ErrorInfo, DEBUG_NORMAL);
+            }
+            return (bool) $result;
+        } catch (\Throwable $e) {
+            debugging('Newsletter CID mail exception: ' . $e->getMessage(), DEBUG_NORMAL);
+            return false;
+        }
     }
 
     /**

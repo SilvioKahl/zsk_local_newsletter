@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Design mask edit form.
+ * Design mask edit form (builder + advanced HTML + theme meta).
  *
  * @package    local_zsk_local_newsletter
  * @copyright  2025 Silvio Kuhn
@@ -28,7 +28,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/formslib.php');
 
 /**
- * Edit the site-wide newsletter HTML design mask.
+ * Edit a newsletter design theme.
  */
 class design_form extends \moodleform {
 
@@ -38,13 +38,24 @@ class design_form extends \moodleform {
     protected function definition() {
         $mform = $this->_form;
 
+        $mform->addElement('hidden', 'themeid', 0);
+        $mform->setType('themeid', PARAM_INT);
+
         $mform->addElement('static', 'designintro', '', get_string('design_intro', 'local_zsk_local_newsletter'));
         $mform->addElement('static', 'placeholders', '', get_string('design_placeholders', 'local_zsk_local_newsletter'));
 
+        $mform->addElement('text', 'theme_name', get_string('theme_name', 'local_zsk_local_newsletter'), ['size' => 40]);
+        $mform->setType('theme_name', PARAM_TEXT);
+        $mform->addRule('theme_name', get_string('required'), 'required', null, 'client');
+
+        $mform->addElement('hidden', 'design_blocks', '');
+        $mform->setType('design_blocks', PARAM_RAW);
+
         $mform->addElement('textarea', 'design_html', get_string('design_html', 'local_zsk_local_newsletter'), [
-            'rows' => 22,
+            'rows' => 18,
             'cols' => 80,
             'style' => 'font-family:monospace;width:100%;',
+            'id' => 'id_design_html',
         ]);
         $mform->setType('design_html', PARAM_RAW);
 

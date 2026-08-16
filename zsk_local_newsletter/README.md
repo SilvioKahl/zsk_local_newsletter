@@ -18,8 +18,10 @@ Site-wide newsletter tool for Moodle: manual mailings to filtered user groups, r
 ## Main features
 
 - Navigation entry for authorised users
-- Compose newsletters (subject, headline, body) into an HTML design mask
-- Image upload in the content editor (public pluginfile URLs in mail, no CID)
+- Compose newsletters (subject, headline, body) into a chosen HTML design theme
+- Multiple design themes with drag-and-drop builder (blocks → table HTML)
+- CID embedding of logo/body images in outgoing mail (or public pluginfile URLs)
+- Image upload in the content editor
 - Reusable footers with placeholders `{sitename}`, `{siteurl}`
 - Per-user opt-in (required) and opt-out with signed unsubscribe links
 - Login consent popup for users who have not yet chosen

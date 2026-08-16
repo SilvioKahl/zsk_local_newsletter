@@ -41,6 +41,15 @@ class compose_form extends \moodleform {
 
         $mform->addElement('static', 'compose_intro', '', get_string('compose_intro', 'local_zsk_local_newsletter'));
 
+        $themes = $this->_customdata['themes'] ?? [];
+        if (!empty($themes)) {
+            $mform->addElement('select', 'themeid', get_string('compose_theme', 'local_zsk_local_newsletter'), $themes);
+            $mform->addHelpButton('themeid', 'compose_theme', 'local_zsk_local_newsletter');
+            if (!empty($this->_customdata['defaultthemeid'])) {
+                $mform->setDefault('themeid', (int) $this->_customdata['defaultthemeid']);
+            }
+        }
+
         $mform->addElement('text', 'subject', get_string('compose_subject', 'local_zsk_local_newsletter'), ['size' => 80]);
         $mform->setType('subject', PARAM_TEXT);
         $mform->addRule('subject', get_string('required'), 'required', null, 'client');

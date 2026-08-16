@@ -25,7 +25,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_zsk_local_newsletter';
-$plugin->version   = 2025070913;
+$plugin->version   = 2025070915;
 $plugin->requires  = 2022112800; // Moodle 4.1.
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release   = '1.3.7';
+$plugin->release   = '1.5.0';
