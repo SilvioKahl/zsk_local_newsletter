@@ -43,9 +43,9 @@ $PAGE->set_heading(get_string('compose_title', 'local_zsk_local_newsletter'));
 
 global $DB, $USER;
 
-theme_repository::ensure_ready();
-$themes = theme_repository::get_menu();
-$activethemeid = theme_repository::get_active_id();
+theme_repository::ensure_ready(theme_repository::PURPOSE_NEWSLETTER);
+$themes = theme_repository::get_menu(theme_repository::PURPOSE_NEWSLETTER);
+$activethemeid = theme_repository::get_active_id(theme_repository::PURPOSE_NEWSLETTER);
 foreach ($themes as $id => $name) {
     if ((int) $id === $activethemeid) {
         $themes[$id] = $name . ' (' . get_string('theme_is_active', 'local_zsk_local_newsletter') . ')';

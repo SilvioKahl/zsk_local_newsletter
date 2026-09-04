@@ -54,6 +54,34 @@ function local_zsk_local_newsletter_extend_navigation(global_navigation $navigat
 }
 
 /**
+ * Add newsletter preferences link to the user profile page.
+ *
+ * @param \core_user\output\myprofile\tree $tree
+ * @param stdClass $user
+ * @param bool $iscurrentuser
+ * @param stdClass|null $course
+ * @return void
+ */
+function local_zsk_local_newsletter_myprofile_navigation(\core_user\output\myprofile\tree $tree, $user, $iscurrentuser, $course) {
+    if (!$iscurrentuser || !isloggedin() || isguestuser()) {
+        return;
+    }
+    if (local_zsk_local_newsletter_user_is_blocked((int) $user->id)) {
+        // Still show the page so the user sees the blocked status.
+    }
+
+    $url = new moodle_url('/local/zsk_local_newsletter/subscribe.php');
+    $node = new \core_user\output\myprofile\node(
+        'contact',
+        'local_zsk_local_newsletter_prefs',
+        get_string('profile_newsletter', 'local_zsk_local_newsletter'),
+        null,
+        $url
+    );
+    $tree->add_node($node);
+}
+
+/**
  * @return pix_icon
  */
 function local_zsk_local_newsletter_get_navigation_pix_icon(): pix_icon {
@@ -519,38 +547,53 @@ function local_zsk_local_newsletter_unblock_user(int $userid): bool {
 }
 
 /**
- * Record opt-in and remove any opt-out row.
+ * Record opt-in and remove any opt-out / pending row.
  *
  * @param int $userid
- * @param string $source popup|subscribe|other
+ * @param string $source popup|subscribe|confirm|admin|other
+ * @param array|null $consent Optional keys: consent_version, consent_text, consent_lang
  */
-function local_zsk_local_newsletter_opt_in_user(int $userid, string $source = 'other'): void {
+function local_zsk_local_newsletter_opt_in_user(int $userid, string $source = 'other', ?array $consent = null): void {
     global $DB;
 
     if ($userid <= 1 || !local_zsk_local_newsletter_optin_table_exists()) {
         return;
     }
 
-    $allowed = ['popup', 'subscribe', 'admin', 'other'];
+    $allowed = ['popup', 'subscribe', 'confirm', 'admin', 'profile', 'other'];
     if (!in_array($source, $allowed, true)) {
         $source = 'other';
     }
 
     $DB->delete_records('local_zsk_local_newsletter_optout', ['userid' => $userid]);
+    local_zsk_local_newsletter_clear_pending_optin($userid);
 
     if (local_zsk_local_newsletter_user_opted_in($userid)) {
         return;
     }
 
-    $DB->insert_record('local_zsk_local_newsletter_optin', (object) [
+    if ($consent === null) {
+        $includemanageintro = in_array($source, ['subscribe', 'profile'], true);
+        $consent = local_zsk_local_newsletter_build_consent_snapshot($includemanageintro);
+    }
+
+    $record = (object) [
         'userid' => $userid,
         'timecreated' => time(),
         'source' => $source,
-    ]);
+    ];
+
+    if (local_zsk_local_newsletter_consent_fields_exist('local_zsk_local_newsletter_optin')) {
+        $record->consent_version = (string) ($consent['consent_version'] ?? '');
+        $record->consent_text = (string) ($consent['consent_text'] ?? '');
+        $record->consent_lang = (string) ($consent['consent_lang'] ?? '');
+    }
+
+    $DB->insert_record('local_zsk_local_newsletter_optin', $record);
 }
 
 /**
- * Record opt-out and remove any opt-in row.
+ * Record opt-out and remove any opt-in / pending row.
  *
  * @param int $userid
  */
@@ -564,6 +607,7 @@ function local_zsk_local_newsletter_opt_out_user(int $userid): void {
     if (local_zsk_local_newsletter_optin_table_exists()) {
         $DB->delete_records('local_zsk_local_newsletter_optin', ['userid' => $userid]);
     }
+    local_zsk_local_newsletter_clear_pending_optin($userid);
 
     if (local_zsk_local_newsletter_user_opted_out($userid)) {
         return;
@@ -573,6 +617,231 @@ function local_zsk_local_newsletter_opt_out_user(int $userid): void {
         'userid' => $userid,
         'timecreated' => time(),
     ]);
+}
+
+/**
+ * Whether the pending double-opt-in table exists.
+ *
+ * @return bool
+ */
+function local_zsk_local_newsletter_pending_table_exists(): bool {
+    global $DB;
+    return $DB->get_manager()->table_exists('local_zsk_local_newsletter_pending');
+}
+
+/**
+ * Whether user has a non-expired pending confirmation.
+ *
+ * @param int $userid
+ * @return bool
+ */
+function local_zsk_local_newsletter_user_pending_optin(int $userid): bool {
+    global $DB;
+    if ($userid <= 1 || !local_zsk_local_newsletter_pending_table_exists()) {
+        return false;
+    }
+    $record = $DB->get_record('local_zsk_local_newsletter_pending', ['userid' => $userid]);
+    if (!$record) {
+        return false;
+    }
+    if ((int) $record->timeexpires > 0 && (int) $record->timeexpires < time()) {
+        $DB->delete_records('local_zsk_local_newsletter_pending', ['id' => $record->id]);
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Clear pending confirmation for a user.
+ *
+ * @param int $userid
+ * @return void
+ */
+function local_zsk_local_newsletter_clear_pending_optin(int $userid): void {
+    global $DB;
+    if ($userid <= 1 || !local_zsk_local_newsletter_pending_table_exists()) {
+        return;
+    }
+    $DB->delete_records('local_zsk_local_newsletter_pending', ['userid' => $userid]);
+}
+
+/**
+ * Start double opt-in: store pending token and send confirmation e-mail.
+ *
+ * Does not create a final opt-in row.
+ *
+ * @param int $userid
+ * @param string $source
+ * @return bool True if confirmation mail was queued/sent (or already opted in).
+ */
+function local_zsk_local_newsletter_request_opt_in(int $userid, string $source = 'other'): bool {
+    global $DB, $CFG;
+
+    if ($userid <= 1) {
+        return false;
+    }
+    if (local_zsk_local_newsletter_user_is_blocked($userid)) {
+        return false;
+    }
+    if (local_zsk_local_newsletter_user_opted_in($userid)) {
+        return true;
+    }
+    if (!local_zsk_local_newsletter_pending_table_exists()) {
+        // Fallback without table: immediate opt-in (should not happen after upgrade).
+        local_zsk_local_newsletter_opt_in_user($userid, $source);
+        return true;
+    }
+
+    $allowed = ['popup', 'subscribe', 'profile', 'other'];
+    if (!in_array($source, $allowed, true)) {
+        $source = 'other';
+    }
+
+    // Snapshot the consent copy shown at the moment of acceptance (legal audit).
+    $includemanageintro = in_array($source, ['subscribe', 'profile'], true);
+    $consent = local_zsk_local_newsletter_build_consent_snapshot($includemanageintro);
+
+    // Remove opt-out so a renewed signup can complete after confirmation.
+    $DB->delete_records('local_zsk_local_newsletter_optout', ['userid' => $userid]);
+
+    $token = bin2hex(random_bytes(32));
+    $tokenhash = hash('sha256', $token);
+    $now = time();
+    $expires = $now + DAYSECS * 2;
+
+    $existing = $DB->get_record('local_zsk_local_newsletter_pending', ['userid' => $userid]);
+    if ($existing) {
+        $existing->tokenhash = $tokenhash;
+        $existing->source = $source;
+        $existing->timecreated = $now;
+        $existing->timeexpires = $expires;
+        if (local_zsk_local_newsletter_consent_fields_exist('local_zsk_local_newsletter_pending')) {
+            $existing->consent_version = $consent['consent_version'];
+            $existing->consent_text = $consent['consent_text'];
+            $existing->consent_lang = $consent['consent_lang'];
+        }
+        $DB->update_record('local_zsk_local_newsletter_pending', $existing);
+    } else {
+        $pending = (object) [
+            'userid' => $userid,
+            'tokenhash' => $tokenhash,
+            'source' => $source,
+            'timecreated' => $now,
+            'timeexpires' => $expires,
+        ];
+        if (local_zsk_local_newsletter_consent_fields_exist('local_zsk_local_newsletter_pending')) {
+            $pending->consent_version = $consent['consent_version'];
+            $pending->consent_text = $consent['consent_text'];
+            $pending->consent_lang = $consent['consent_lang'];
+        }
+        $DB->insert_record('local_zsk_local_newsletter_pending', $pending);
+    }
+
+    return local_zsk_local_newsletter_send_confirm_email($userid, $token);
+}
+
+/**
+ * Confirm pending opt-in via e-mail token.
+ *
+ * @param string $token Raw token from URL.
+ * @return int User id on success, 0 on failure.
+ */
+function local_zsk_local_newsletter_confirm_opt_in_token(string $token): int {
+    global $DB;
+
+    $token = trim($token);
+    if ($token === '' || !local_zsk_local_newsletter_pending_table_exists()) {
+        return 0;
+    }
+
+    $tokenhash = hash('sha256', $token);
+    $record = $DB->get_record('local_zsk_local_newsletter_pending', ['tokenhash' => $tokenhash]);
+    if (!$record) {
+        return 0;
+    }
+    if ((int) $record->timeexpires > 0 && (int) $record->timeexpires < time()) {
+        $DB->delete_records('local_zsk_local_newsletter_pending', ['id' => $record->id]);
+        return 0;
+    }
+
+    $userid = (int) $record->userid;
+    if ($userid <= 1 || !$DB->record_exists('user', ['id' => $userid, 'deleted' => 0])) {
+        return 0;
+    }
+    if (local_zsk_local_newsletter_user_is_blocked($userid)) {
+        local_zsk_local_newsletter_clear_pending_optin($userid);
+        return 0;
+    }
+
+    // Keep the consent text from the moment of acceptance (not confirmation).
+    $consent = null;
+    if (local_zsk_local_newsletter_consent_fields_exist('local_zsk_local_newsletter_pending')) {
+        $consent = [
+            'consent_version' => (string) ($record->consent_version ?? ''),
+            'consent_text' => (string) ($record->consent_text ?? ''),
+            'consent_lang' => (string) ($record->consent_lang ?? ''),
+        ];
+        if ($consent['consent_text'] === '' && $consent['consent_version'] === '') {
+            $consent = null;
+        }
+    }
+
+    // Prefer original request source (popup/subscribe); fall back to confirm.
+    $source = (string) ($record->source ?? '');
+    if ($source === '' || $source === 'other') {
+        $source = 'confirm';
+    }
+
+    local_zsk_local_newsletter_opt_in_user($userid, $source, $consent);
+    return $userid;
+}
+
+/**
+ * Send double-opt-in confirmation e-mail.
+ *
+ * @param int $userid
+ * @param string $token Raw confirmation token.
+ * @return bool
+ */
+function local_zsk_local_newsletter_send_confirm_email(int $userid, string $token): bool {
+    global $CFG, $SITE;
+
+    require_once($CFG->libdir . '/moodlelib.php');
+
+    if (!local_zsk_local_newsletter_email_delivery_enabled() || !empty($CFG->noemailever)) {
+        return false;
+    }
+
+    $user = \core_user::get_user($userid, '*', IGNORE_MISSING);
+    if (!$user || empty($user->email) || !empty($user->deleted)) {
+        return false;
+    }
+
+    $confirmurl = (new moodle_url('/local/zsk_local_newsletter/confirm.php', [
+        'token' => $token,
+    ]))->out(false);
+
+    $sitename = format_string($SITE->fullname, true, ['context' => context_system::instance()]);
+    $subject = get_string('doi_mail_subject', 'local_zsk_local_newsletter', $sitename);
+    $plain = get_string('doi_mail_plain', 'local_zsk_local_newsletter', (object) [
+        'sitename' => $sitename,
+        'url' => $confirmurl,
+    ]);
+    $html = get_string('doi_mail_html', 'local_zsk_local_newsletter', (object) [
+        'sitename' => s($sitename),
+        'url' => s($confirmurl),
+        'link' => html_writer::link($confirmurl, get_string('doi_mail_linklabel', 'local_zsk_local_newsletter')),
+    ]);
+
+    $touser = clone $user;
+    $touser->customheaders = [
+        'X-Mailin-Track: false',
+        'X-Mailin-Track-Clicks: false',
+        'X-Mailin-Track-Opens: false',
+    ];
+
+    $from = \local_zsk_local_newsletter\mailer::get_from_user();
+    return (bool) email_to_user($touser, $from, $subject, $plain, $html);
 }
 
 /**
@@ -595,6 +864,9 @@ function local_zsk_local_newsletter_user_needs_consent_prompt(int $userid): bool
         return false;
     }
     if (local_zsk_local_newsletter_user_opted_out($userid)) {
+        return false;
+    }
+    if (local_zsk_local_newsletter_user_pending_optin($userid)) {
         return false;
     }
     return true;
@@ -634,6 +906,136 @@ function local_zsk_local_newsletter_snooze_consent_popup(): void {
 }
 
 /**
+ * Build shared consent / subscribe copy (lead, optional manage intro, DOI, revoke, privacy).
+ *
+ * @param bool $includemanageintro Include the “manage independently of popup” paragraph.
+ * @return string Safe HTML
+ */
+function local_zsk_local_newsletter_get_consent_copy_html(bool $includemanageintro = false): string {
+    $plugin = 'local_zsk_local_newsletter';
+    $sitename = trim((string) get_config($plugin, 'consent_website_name'));
+    $privacyurl = trim((string) get_config($plugin, 'consent_privacy_url'));
+
+    // Accept http(s) URLs; avoid clean_param(PARAM_URL) wiping valid local/pluginfile links.
+    if ($privacyurl !== '' && !preg_match('#^https?://#i', $privacyurl)) {
+        $privacyurl = '';
+    }
+
+    $parts = [];
+
+    if ($sitename !== '') {
+        $safename = format_string($sitename);
+        $parts[] = html_writer::tag('p', get_string('consent_popup_lead', $plugin, $safename));
+    } else {
+        $parts[] = html_writer::tag(
+            'p',
+            get_string('consent_popup_sitename_missing', $plugin, get_string('consent_settings_path_sitename', $plugin)),
+            ['class' => 'alert alert-warning mb-2']
+        );
+    }
+
+    if ($includemanageintro) {
+        $parts[] = html_writer::tag('p', get_string('subscribe_intro', $plugin));
+    }
+
+    $parts[] = html_writer::tag('p', get_string('consent_popup_doi', $plugin));
+
+    if ($sitename !== '') {
+        $parts[] = html_writer::tag('p', get_string('consent_popup_revoke', $plugin, format_string($sitename)));
+    }
+
+    if ($privacyurl !== '') {
+        $link = html_writer::link(
+            new moodle_url($privacyurl),
+            get_string('consent_popup_privacy_link', $plugin),
+            ['target' => '_blank', 'rel' => 'noopener noreferrer']
+        );
+        $parts[] = html_writer::tag(
+            'p',
+            get_string('consent_popup_privacy_before', $plugin) . ' ' . $link . get_string('consent_popup_privacy_after', $plugin),
+            ['class' => 'local-zsk-local-newsletter-privacy-note']
+        );
+    } else {
+        $parts[] = html_writer::tag(
+            'p',
+            get_string('consent_popup_privacy_missing', $plugin, get_string('consent_settings_path_privacy', $plugin)),
+            ['class' => 'alert alert-warning mb-0 local-zsk-local-newsletter-privacy-note']
+        );
+    }
+
+    return implode("\n", $parts);
+}
+
+/**
+ * Build HTML body for the newsletter consent popup.
+ *
+ * @return string Safe HTML for modal body
+ */
+function local_zsk_local_newsletter_get_consent_popup_body_html(): string {
+    return local_zsk_local_newsletter_get_consent_copy_html(false);
+}
+
+/**
+ * Whether consent audit fields exist on a table.
+ *
+ * @param string $tablename
+ * @return bool
+ */
+function local_zsk_local_newsletter_consent_fields_exist(string $tablename): bool {
+    global $DB;
+    static $cache = [];
+
+    if (array_key_exists($tablename, $cache)) {
+        return $cache[$tablename];
+    }
+
+    $dbman = $DB->get_manager();
+    $table = new \xmldb_table($tablename);
+    $cache[$tablename] = $dbman->table_exists($table)
+        && $dbman->field_exists($table, new \xmldb_field('consent_version'))
+        && $dbman->field_exists($table, new \xmldb_field('consent_text'))
+        && $dbman->field_exists($table, new \xmldb_field('consent_lang'));
+
+    return $cache[$tablename];
+}
+
+/**
+ * Current admin-managed consent text version number.
+ *
+ * @return string
+ */
+function local_zsk_local_newsletter_get_consent_text_version(): string {
+    $version = trim((string) get_config('local_zsk_local_newsletter', 'consent_text_version'));
+    return $version !== '' ? $version : '1';
+}
+
+/**
+ * Snapshot of the consent wording currently shown to the user.
+ *
+ * Stores plain text so later language-string edits do not rewrite historical proof.
+ *
+ * @param bool $includemanageintro Match popup (false) or profile/subscribe page (true).
+ * @return array{consent_version: string, consent_text: string, consent_lang: string}
+ */
+function local_zsk_local_newsletter_build_consent_snapshot(bool $includemanageintro = false): array {
+    global $CFG;
+
+    require_once($CFG->libdir . '/weblib.php');
+
+    $html = local_zsk_local_newsletter_get_consent_copy_html($includemanageintro);
+    $plain = trim(html_to_text($html, 0, false));
+    // Normalise whitespace for stable storage / comparison.
+    $plain = preg_replace("/[ \t]+/", ' ', $plain);
+    $plain = preg_replace("/\n{3,}/", "\n\n", (string) $plain);
+
+    return [
+        'consent_version' => local_zsk_local_newsletter_get_consent_text_version(),
+        'consent_text' => (string) $plain,
+        'consent_lang' => current_language(),
+    ];
+}
+
+/**
  * HTML opt-out block appended to every newsletter.
  *
  * @param int $userid
@@ -649,8 +1051,26 @@ function local_zsk_local_newsletter_optout_html(int $userid): string {
     $plainurl = html_writer::tag('div', s($urlout), [
         'style' => 'font-size:12px;word-break:break-all;margin-top:8px;color:#666666;',
     ]);
+
+    $contact = local_zsk_local_newsletter_get_contact_email();
+    $contacthtml = '';
+    if ($contact !== '') {
+        $mailto = html_writer::link('mailto:' . $contact, s($contact));
+        $contacthtml = html_writer::tag(
+            'p',
+            get_string('optout_notice_html', 'local_zsk_local_newsletter', $mailto),
+            ['style' => 'margin-top:12px;']
+        );
+    } else {
+        $contacthtml = html_writer::tag(
+            'p',
+            get_string('optout_followup', 'local_zsk_local_newsletter'),
+            ['style' => 'margin-top:12px;']
+        );
+    }
+
     return html_writer::div(
-        get_string('optout_html', 'local_zsk_local_newsletter', $link) . $plainurl,
+        get_string('optout_html', 'local_zsk_local_newsletter', $link) . $plainurl . $contacthtml,
         'local-zsk-local-newsletter-optout'
     );
 }
@@ -663,7 +1083,29 @@ function local_zsk_local_newsletter_optout_html(int $userid): string {
  */
 function local_zsk_local_newsletter_optout_plain(int $userid): string {
     $url = local_zsk_local_newsletter_unsubscribe_url($userid)->out(false);
-    return get_string('optout_plain', 'local_zsk_local_newsletter', $url);
+    $text = get_string('optout_plain', 'local_zsk_local_newsletter', $url);
+
+    $contact = local_zsk_local_newsletter_get_contact_email();
+    if ($contact !== '') {
+        $text .= "\n\n" . get_string('optout_notice_plain', 'local_zsk_local_newsletter', $contact);
+    } else {
+        $text .= "\n\n" . get_string('optout_followup', 'local_zsk_local_newsletter');
+    }
+
+    return $text;
+}
+
+/**
+ * Configured contact e-mail for newsletter/digest footers.
+ *
+ * @return string Valid address or empty string
+ */
+function local_zsk_local_newsletter_get_contact_email(): string {
+    $email = trim((string) get_config('local_zsk_local_newsletter', 'consent_contact_email'));
+    if ($email === '' || !validate_email($email)) {
+        return '';
+    }
+    return $email;
 }
 
 /**
@@ -676,11 +1118,86 @@ function local_zsk_local_newsletter_replace_placeholders(string $text): string {
     global $CFG;
 
     $replacements = [
-        '{sitename}' => format_string($CFG->fullname),
+        '{sitename}' => \local_zsk_local_newsletter\mailer::get_sender_display_name(),
         '{siteurl}' => $CFG->wwwroot,
     ];
 
     return str_replace(array_keys($replacements), array_values($replacements), $text);
+}
+
+/**
+ * Digest subject from setting (customisable), with default "Neue Inhalte auf {sitename}".
+ *
+ * @return string Resolved subject (placeholders replaced)
+ */
+function local_zsk_local_newsletter_get_digest_subject(): string {
+    $template = trim((string) get_config('local_zsk_local_newsletter', 'digest_subject'));
+    if ($template === '') {
+        $template = get_string('digest_subject_default', 'local_zsk_local_newsletter');
+    }
+    return local_zsk_local_newsletter_replace_placeholders($template);
+}
+
+/**
+ * Digest e-mail headline ({headline} in the digest design).
+ *
+ * @return string
+ */
+function local_zsk_local_newsletter_get_digest_headline(): string {
+    $headline = trim((string) get_config('local_zsk_local_newsletter', 'digest_headline'));
+    if ($headline === '') {
+        $headline = get_string('digest_heading', 'local_zsk_local_newsletter');
+    }
+    return local_zsk_local_newsletter_replace_placeholders($headline);
+}
+
+/**
+ * Digest intro HTML placed before the generated content list (part of {body}).
+ *
+ * @return string Safe-ish HTML (admin-configured)
+ */
+function local_zsk_local_newsletter_get_digest_intro_html(): string {
+    $intro = trim((string) get_config('local_zsk_local_newsletter', 'digest_intro'));
+    if ($intro === '') {
+        $intro = get_string('digest_intro_html', 'local_zsk_local_newsletter');
+    }
+    return local_zsk_local_newsletter_replace_placeholders($intro);
+}
+
+/**
+ * Plain-text variant of the digest intro.
+ *
+ * @return string
+ */
+function local_zsk_local_newsletter_get_digest_intro_plain(): string {
+    global $CFG;
+    require_once($CFG->libdir . '/weblib.php');
+    $html = local_zsk_local_newsletter_get_digest_intro_html();
+    $plain = trim(html_to_text($html, 0, false));
+    return $plain !== '' ? $plain : get_string('digest_intro_plain', 'local_zsk_local_newsletter');
+}
+
+/**
+ * Reset obviously incomplete digest subject defaults to the proper template.
+ *
+ * @return bool True if the config value was changed
+ */
+function local_zsk_local_newsletter_fix_digest_subject_default(): bool {
+    $current = trim((string) get_config('local_zsk_local_newsletter', 'digest_subject'));
+    $default = get_string('digest_subject_default', 'local_zsk_local_newsletter');
+
+    // Empty or truncated "Neue Inhalte auf" / "New content on" without site name placeholder.
+    $broken = [
+        '',
+        'Neue Inhalte auf',
+        'New content on',
+    ];
+    if (!in_array($current, $broken, true)) {
+        return false;
+    }
+
+    set_config('digest_subject', $default, 'local_zsk_local_newsletter');
+    return true;
 }
 
 /**
@@ -893,9 +1410,15 @@ function local_zsk_local_newsletter_seed_config_defaults(): int {
         'digest_day' => '1',
         'digest_hour' => '8',
         'digest_subject' => get_string('digest_subject_default', 'local_zsk_local_newsletter'),
+        'digest_headline' => get_string('digest_heading', 'local_zsk_local_newsletter'),
+        'digest_intro' => get_string('digest_intro_html', 'local_zsk_local_newsletter'),
         'digest_footerid' => '0',
         'digest_include' => '',
         'digest_exclude' => '',
+        'consent_website_name' => '',
+        'consent_contact_email' => '',
+        'consent_privacy_url' => '',
+        'consent_text_version' => '1',
     ];
 
     $inserted = 0;

@@ -43,6 +43,7 @@ class provider implements
 
     public const TABLE_OPTIN = 'local_zsk_local_newsletter_optin';
     public const TABLE_OPTOUT = 'local_zsk_local_newsletter_optout';
+    public const TABLE_PENDING = 'local_zsk_local_newsletter_pending';
     public const TABLE_BLOCKED = 'local_zsk_local_newsletter_blocked';
     public const TABLE_ALLOW_NAV = 'local_zsk_local_newsletter_allow_nav';
     public const TABLE_ALLOW_SEND = 'local_zsk_local_newsletter_allow_send';
@@ -57,12 +58,25 @@ class provider implements
             'userid' => 'privacy:metadata:userid',
             'timecreated' => 'privacy:metadata:timecreated',
             'source' => 'privacy:metadata:source',
+            'consent_version' => 'privacy:metadata:consent_version',
+            'consent_text' => 'privacy:metadata:consent_text',
+            'consent_lang' => 'privacy:metadata:consent_lang',
         ], 'privacy:metadata:optin');
 
         $collection->add_database_table(self::TABLE_OPTOUT, [
             'userid' => 'privacy:metadata:userid',
             'timecreated' => 'privacy:metadata:timecreated',
         ], 'privacy:metadata:optout');
+
+        $collection->add_database_table(self::TABLE_PENDING, [
+            'userid' => 'privacy:metadata:userid',
+            'timecreated' => 'privacy:metadata:timecreated',
+            'timeexpires' => 'privacy:metadata:timeexpires',
+            'source' => 'privacy:metadata:source',
+            'consent_version' => 'privacy:metadata:consent_version',
+            'consent_text' => 'privacy:metadata:consent_text',
+            'consent_lang' => 'privacy:metadata:consent_lang',
+        ], 'privacy:metadata:pending');
 
         $collection->add_database_table(self::TABLE_BLOCKED, [
             'userid' => 'privacy:metadata:userid',
@@ -125,6 +139,23 @@ class provider implements
                 $data->optin = (object) [
                     'timecreated' => transform::datetime($optin->timecreated),
                     'source' => $optin->source,
+                    'consent_version' => $optin->consent_version ?? '',
+                    'consent_text' => $optin->consent_text ?? '',
+                    'consent_lang' => $optin->consent_lang ?? '',
+                ];
+            }
+        }
+
+        if ($DB->get_manager()->table_exists(self::TABLE_PENDING)) {
+            $pending = $DB->get_record(self::TABLE_PENDING, ['userid' => $userid]);
+            if ($pending) {
+                $data->pending = (object) [
+                    'timecreated' => transform::datetime($pending->timecreated),
+                    'timeexpires' => transform::datetime($pending->timeexpires),
+                    'source' => $pending->source,
+                    'consent_version' => $pending->consent_version ?? '',
+                    'consent_text' => $pending->consent_text ?? '',
+                    'consent_lang' => $pending->consent_lang ?? '',
                 ];
             }
         }
@@ -186,6 +217,9 @@ class provider implements
         if ($DB->get_manager()->table_exists(self::TABLE_OPTIN)) {
             $DB->delete_records(self::TABLE_OPTIN);
         }
+        if ($DB->get_manager()->table_exists(self::TABLE_PENDING)) {
+            $DB->delete_records(self::TABLE_PENDING);
+        }
         $DB->delete_records(self::TABLE_OPTOUT);
         if ($DB->get_manager()->table_exists(self::TABLE_BLOCKED)) {
             $DB->delete_records(self::TABLE_BLOCKED);
@@ -221,6 +255,9 @@ class provider implements
         $userids = [];
         if ($DB->get_manager()->table_exists(self::TABLE_OPTIN)) {
             $userids = array_merge($userids, $DB->get_fieldset_select(self::TABLE_OPTIN, 'userid', '1=1'));
+        }
+        if ($DB->get_manager()->table_exists(self::TABLE_PENDING)) {
+            $userids = array_merge($userids, $DB->get_fieldset_select(self::TABLE_PENDING, 'userid', '1=1'));
         }
         $userids = array_merge($userids, $DB->get_fieldset_select(self::TABLE_OPTOUT, 'userid', '1=1'));
         if ($DB->get_manager()->table_exists(self::TABLE_BLOCKED)) {
@@ -258,6 +295,10 @@ class provider implements
                 && $DB->record_exists(self::TABLE_OPTIN, ['userid' => $userid])) {
             return true;
         }
+        if ($DB->get_manager()->table_exists(self::TABLE_PENDING)
+                && $DB->record_exists(self::TABLE_PENDING, ['userid' => $userid])) {
+            return true;
+        }
         if ($DB->record_exists(self::TABLE_OPTOUT, ['userid' => $userid])) {
             return true;
         }
@@ -287,6 +328,9 @@ class provider implements
 
         if ($DB->get_manager()->table_exists(self::TABLE_OPTIN)) {
             $DB->delete_records(self::TABLE_OPTIN, ['userid' => $userid]);
+        }
+        if ($DB->get_manager()->table_exists(self::TABLE_PENDING)) {
+            $DB->delete_records(self::TABLE_PENDING, ['userid' => $userid]);
         }
         $DB->delete_records(self::TABLE_OPTOUT, ['userid' => $userid]);
         if ($DB->get_manager()->table_exists(self::TABLE_BLOCKED)) {

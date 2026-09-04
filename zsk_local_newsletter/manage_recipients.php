@@ -198,6 +198,7 @@ $table->head = [
     get_string('firstname'),
     get_string('email'),
     get_string('manage_recipients_col_optin', 'local_zsk_local_newsletter'),
+    get_string('manage_recipients_col_consent', 'local_zsk_local_newsletter'),
     get_string('manage_recipients_col_optout', 'local_zsk_local_newsletter'),
     get_string('status'),
     get_string('manage_recipients_col_block', 'local_zsk_local_newsletter'),
@@ -222,6 +223,36 @@ foreach ($rows as $row) {
     $optout = !empty($row->optout_time)
         ? userdate((int) $row->optout_time, get_string('strftimedatetimeshort', 'langconfig'))
         : $dash;
+
+    $consentcell = $dash;
+    if (!empty($row->optin_time)) {
+        $version = trim((string) ($row->consent_version ?? ''));
+        $consenttext = trim((string) ($row->consent_text ?? ''));
+        $consentlang = trim((string) ($row->consent_lang ?? ''));
+
+        if ($version === '' && $consenttext === '') {
+            $consentcell = get_string('manage_recipients_consent_unknown', 'local_zsk_local_newsletter');
+        } else {
+            $summary = $version !== ''
+                ? get_string('manage_recipients_consent_version', 'local_zsk_local_newsletter', s($version))
+                : get_string('manage_recipients_consent_no_version', 'local_zsk_local_newsletter');
+            if ($consentlang !== '') {
+                $summary .= ' · ' . get_string('manage_recipients_consent_lang', 'local_zsk_local_newsletter', s($consentlang));
+            }
+            if ($consenttext !== '') {
+                $consentcell = html_writer::tag(
+                    'details',
+                    html_writer::tag('summary', $summary) .
+                    html_writer::tag('pre', s($consenttext), [
+                        'class' => 'local-zsk-local-newsletter-consent-snapshot',
+                    ]),
+                    ['class' => 'local-zsk-local-newsletter-consent-details']
+                );
+            } else {
+                $consentcell = $summary;
+            }
+        }
+    }
 
     $actionparams = array_merge($listparams, [
         'userid' => (int) $row->id,
@@ -265,6 +296,7 @@ foreach ($rows as $row) {
         s($row->firstname),
         s($row->email),
         $optin,
+        $consentcell,
         $optout,
         $statuscell,
         $blockcell,

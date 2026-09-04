@@ -26,7 +26,11 @@ defined('MOODLE_INTERNAL') || die();
 use local_zsk_local_newsletter\admin\admin_nav;
 
 if ($hassiteconfig) {
-    global $DB;
+    global $CFG, $DB;
+
+    // Prevent admin/upgradesettings.php redirect loops when new config keys are missing.
+    require_once($CFG->dirroot . '/local/zsk_local_newsletter/lib.php');
+    local_zsk_local_newsletter_seed_config_defaults();
 
     admin_nav::ensure_category($ADMIN);
 
@@ -70,6 +74,44 @@ if ($hassiteconfig) {
         get_string('shownavigation', 'local_zsk_local_newsletter'),
         get_string('shownavigation_desc', 'local_zsk_local_newsletter'),
         1
+    ));
+
+    $settings->add(new admin_setting_heading(
+        'local_zsk_local_newsletter/consent_heading',
+        get_string('consent_settings_heading', 'local_zsk_local_newsletter'),
+        get_string('consent_settings_intro', 'local_zsk_local_newsletter')
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_zsk_local_newsletter/consent_website_name',
+        get_string('consent_website_name', 'local_zsk_local_newsletter'),
+        get_string('consent_website_name_desc', 'local_zsk_local_newsletter'),
+        '',
+        PARAM_TEXT
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_zsk_local_newsletter/consent_contact_email',
+        get_string('consent_contact_email', 'local_zsk_local_newsletter'),
+        get_string('consent_contact_email_desc', 'local_zsk_local_newsletter'),
+        '',
+        PARAM_RAW_TRIMMED
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_zsk_local_newsletter/consent_privacy_url',
+        get_string('consent_privacy_url', 'local_zsk_local_newsletter'),
+        get_string('consent_privacy_url_desc', 'local_zsk_local_newsletter'),
+        '',
+        PARAM_RAW_TRIMMED
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_zsk_local_newsletter/consent_text_version',
+        get_string('consent_text_version', 'local_zsk_local_newsletter'),
+        get_string('consent_text_version_desc', 'local_zsk_local_newsletter'),
+        '1',
+        PARAM_TEXT
     ));
 
     $settings->add(new admin_setting_configselect(
@@ -121,6 +163,13 @@ if ($hassiteconfig) {
         'local_zsk_local_newsletter/digest_status',
         get_string('digest_status_heading', 'local_zsk_local_newsletter'),
         get_string('digest_status_desc', 'local_zsk_local_newsletter', $lastrunlabel)
+        . '<br />'
+        . html_writer::link(
+            new moodle_url('/local/zsk_local_newsletter/digest_test.php'),
+            get_string('digest_test_send', 'local_zsk_local_newsletter')
+        )
+        . ' – '
+        . get_string('digest_test_settings_hint', 'local_zsk_local_newsletter', 5)
     ));
 
     $days = [
@@ -158,6 +207,24 @@ if ($hassiteconfig) {
         get_string('digest_subject_desc', 'local_zsk_local_newsletter'),
         get_string('digest_subject_default', 'local_zsk_local_newsletter'),
         PARAM_TEXT
+    ));
+
+    $settings->add(new admin_setting_configtext(
+        'local_zsk_local_newsletter/digest_headline',
+        get_string('digest_headline', 'local_zsk_local_newsletter'),
+        get_string('digest_headline_desc', 'local_zsk_local_newsletter'),
+        get_string('digest_heading', 'local_zsk_local_newsletter'),
+        PARAM_TEXT
+    ));
+
+    $settings->add(new admin_setting_configtextarea(
+        'local_zsk_local_newsletter/digest_intro',
+        get_string('digest_intro', 'local_zsk_local_newsletter'),
+        get_string('digest_intro_desc', 'local_zsk_local_newsletter'),
+        get_string('digest_intro_html', 'local_zsk_local_newsletter'),
+        PARAM_RAW,
+        5,
+        60
     ));
 
     $footeroptions = [0 => get_string('footer_none', 'local_zsk_local_newsletter')];
@@ -211,6 +278,18 @@ if ($hassiteconfig) {
         get_string('menu_design', 'local_zsk_local_newsletter'),
         new moodle_url('/local/zsk_local_newsletter/design.php'),
         'local/zsk_local_newsletter:manage'
+    ));
+    admin_nav::add_page($ADMIN, new admin_externalpage(
+        'local_zsk_local_newsletter_design_digest',
+        get_string('menu_design_digest', 'local_zsk_local_newsletter'),
+        new moodle_url('/local/zsk_local_newsletter/design_digest.php'),
+        'local/zsk_local_newsletter:manage'
+    ));
+    admin_nav::add_page($ADMIN, new admin_externalpage(
+        'local_zsk_local_newsletter_digest_test',
+        get_string('digest_test_title', 'local_zsk_local_newsletter'),
+        new moodle_url('/local/zsk_local_newsletter/digest_test.php'),
+        'local/zsk_local_newsletter:send'
     ));
     admin_nav::add_page($ADMIN, new admin_externalpage(
         'local_zsk_local_newsletter_footers',

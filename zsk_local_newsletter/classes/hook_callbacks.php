@@ -71,18 +71,24 @@ class hook_callbacks {
 
         $script = (string) $SCRIPT;
         if (strpos($script, '/local/zsk_local_newsletter/subscribe.php') !== false
-                || strpos($script, '/local/zsk_local_newsletter/consent_action.php') !== false) {
+                || strpos($script, '/local/zsk_local_newsletter/consent_action.php') !== false
+                || strpos($script, '/local/zsk_local_newsletter/confirm.php') !== false) {
             return;
         }
 
         $actionurl = (new \moodle_url('/local/zsk_local_newsletter/consent_action.php'))->out(false);
         $sesskey = sesskey();
 
-        $title = s(get_string('consent_popup_title', 'local_zsk_local_newsletter'));
-        $body = s(get_string('consent_popup_body', 'local_zsk_local_newsletter'));
-        $accept = s(get_string('consent_popup_accept', 'local_zsk_local_newsletter'));
-        $later = s(get_string('consent_popup_later', 'local_zsk_local_newsletter'));
-        $decline = s(get_string('consent_popup_decline', 'local_zsk_local_newsletter'));
+        try {
+            $title = s(get_string('consent_popup_title', 'local_zsk_local_newsletter'));
+            $body = local_zsk_local_newsletter_get_consent_popup_body_html();
+            $accept = s(get_string('consent_popup_accept', 'local_zsk_local_newsletter'));
+            $later = s(get_string('consent_popup_later', 'local_zsk_local_newsletter'));
+            $decline = s(get_string('consent_popup_decline', 'local_zsk_local_newsletter'));
+        } catch (\Throwable $e) {
+            debugging('local_zsk_local_newsletter consent popup failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            return;
+        }
 
         $html = <<<HTML
 <div class="modal fade show local-zsk-local-newsletter-consent-modal" id="local-zsk-local-newsletter-consent-modal"
@@ -94,7 +100,7 @@ class hook_callbacks {
         <h5 class="modal-title" id="local-zsk-local-newsletter-consent-title">{$title}</h5>
       </div>
       <div class="modal-body">
-        <p>{$body}</p>
+        {$body}
       </div>
       <div class="modal-footer flex-wrap">
         <button type="button" class="btn btn-primary" data-consent-action="optin">{$accept}</button>

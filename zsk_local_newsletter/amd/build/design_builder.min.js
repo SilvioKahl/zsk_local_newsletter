@@ -35,6 +35,7 @@ define([], function() {
                     html: '<p>Statischer Text</p>',
                     color: '#333333',
                     size: 15,
+                    align: 'left',
                     padding: '12px 28px'
                 }, block);
             case 'image':
@@ -64,18 +65,21 @@ define([], function() {
                 return Object.assign({
                     color: '#222222',
                     size: 22,
+                    align: 'left',
                     padding: '8px 28px 16px 28px'
                 }, block);
             case 'body':
                 return Object.assign({
                     color: '#333333',
                     size: 15,
+                    align: 'left',
                     padding: '0 28px 28px 28px'
                 }, block);
             case 'siteinfo':
                 return Object.assign({
                     color: '#777777',
                     size: 12,
+                    align: 'left',
                     padding: '16px 28px 24px 28px',
                     borderTop: '1px solid #eeeeee'
                 }, block);
@@ -288,7 +292,11 @@ define([], function() {
         state.syncing = true;
         state.manualHtml = false;
         if (jsonField) {
-            jsonField.value = cfg.preserveHtml ? '' : JSON.stringify(state.doc);
+            // Always keep the structured payload in the form, except while preserving legacy HTML
+            // before the first builder edit (so Save does not overwrite a custom mask).
+            if (!cfg.preserveHtml) {
+                jsonField.value = JSON.stringify(state.doc);
+            }
         }
         if (htmlField && !cfg.preserveHtml) {
             htmlField.value = html;
@@ -493,6 +501,7 @@ define([], function() {
             case 'headline':
             case 'body':
             case 'siteinfo':
+                select(state.strings.field_align, 'align', ['left', 'center', 'right']);
                 field(state.strings.field_color, 'color', 'color');
                 field(state.strings.field_size, 'size', 'number', 'min="10" max="48"');
                 field(state.strings.field_padding, 'padding', 'text');
@@ -502,6 +511,7 @@ define([], function() {
                 break;
             case 'text':
                 field(state.strings.field_html, 'html', 'textarea');
+                select(state.strings.field_align, 'align', ['left', 'center', 'right']);
                 field(state.strings.field_color, 'color', 'color');
                 field(state.strings.field_size, 'size', 'number', 'min="10" max="48"');
                 field(state.strings.field_padding, 'padding', 'text');
@@ -645,13 +655,7 @@ define([], function() {
         if (advanced && htmlGroup && htmlGroup.parentElement !== advanced) {
             advanced.appendChild(htmlGroup);
         }
-        var blocks = document.getElementById(cfg.jsonFieldId);
-        if (blocks) {
-            var wrap = blocks.closest ? (blocks.closest('.fitem') || blocks.parentElement) : blocks.parentElement;
-            if (wrap) {
-                wrap.style.display = 'none';
-            }
-        }
+
         var htmlField = document.getElementById(cfg.htmlFieldId);
         var jsonField = document.getElementById(cfg.jsonFieldId);
         if (htmlField && jsonField) {
@@ -660,11 +664,23 @@ define([], function() {
                     return;
                 }
                 state.manualHtml = true;
-                jsonField.value = '';
+                // Keep last builder JSON; PHP prefers design_blocks when present.
                 var preview = document.getElementById(cfg.previewId);
                 if (preview) {
                     preview.innerHTML = applyPreview(htmlField.value, cfg.samples || {});
                 }
+            });
+        }
+
+        // Ensure builder state is written into the form right before save.
+        var form = jsonField ? jsonField.form : (htmlField ? htmlField.form : null);
+        if (form && !form.dataset.zskNlBuilderSubmitBound) {
+            form.dataset.zskNlBuilderSubmitBound = '1';
+            form.addEventListener('submit', function() {
+                cfg.preserveHtml = false;
+                state.manualHtml = false;
+                var root = document.getElementById(cfg.rootId);
+                syncOutputs(root, cfg);
             });
         }
     }

@@ -36,8 +36,18 @@ $status = 'ok';
 
 switch ($action) {
     case 'optin':
-        local_zsk_local_newsletter_opt_in_user($userid, 'popup');
-        $message = get_string('consent_popup_optin_done', 'local_zsk_local_newsletter');
+        if (local_zsk_local_newsletter_user_is_blocked($userid)) {
+            $status = 'error';
+            $message = get_string('subscribe_blocked', 'local_zsk_local_newsletter');
+            break;
+        }
+        $sent = local_zsk_local_newsletter_request_opt_in($userid, 'popup');
+        $message = $sent
+            ? get_string('doi_mail_sent', 'local_zsk_local_newsletter')
+            : get_string('doi_mail_failed', 'local_zsk_local_newsletter');
+        if (!$sent) {
+            $status = 'error';
+        }
         break;
     case 'optout':
         local_zsk_local_newsletter_opt_out_user($userid);

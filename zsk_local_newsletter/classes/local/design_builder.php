@@ -101,7 +101,7 @@ class design_builder {
 
         switch ($type) {
             case 'text':
-                $block += ['html' => '<p>Statischer Text</p>', 'color' => '#333333', 'size' => 15, 'padding' => '12px 28px'];
+                $block += ['html' => '<p>Statischer Text</p>', 'color' => '#333333', 'size' => 15, 'align' => 'left', 'padding' => '12px 28px'];
                 break;
             case 'image':
                 $block += ['url' => '', 'alt' => '', 'width' => 552, 'align' => 'center', 'padding' => '12px 28px'];
@@ -126,15 +126,16 @@ class design_builder {
                 $block += ['align' => 'left', 'padding' => '24px 28px 8px 28px'];
                 break;
             case 'headline':
-                $block += ['color' => '#222222', 'size' => 22, 'padding' => '8px 28px 16px 28px'];
+                $block += ['color' => '#222222', 'size' => 22, 'align' => 'left', 'padding' => '8px 28px 16px 28px'];
                 break;
             case 'body':
-                $block += ['color' => '#333333', 'size' => 15, 'padding' => '0 28px 28px 28px'];
+                $block += ['color' => '#333333', 'size' => 15, 'align' => 'left', 'padding' => '0 28px 28px 28px'];
                 break;
             case 'siteinfo':
                 $block += [
                     'color' => '#777777',
                     'size' => 12,
+                    'align' => 'left',
                     'padding' => '16px 28px 24px 28px',
                     'borderTop' => '1px solid #eeeeee',
                 ];
@@ -152,8 +153,19 @@ class design_builder {
      */
     public static function get_document(?int $themeid = null): array {
         if (theme_repository::table_exists()) {
-            theme_repository::ensure_ready();
-            $themeid = design::resolve_themeid($themeid);
+            if ($themeid && $themeid > 0) {
+                $theme = theme_repository::get($themeid);
+                $raw = (string) ($theme->blocks ?? '');
+                if (trim($raw) !== '') {
+                    $decoded = json_decode($raw, true);
+                    if (is_array($decoded) && !empty($decoded['blocks']) && is_array($decoded['blocks'])) {
+                        return self::normalize_document($decoded);
+                    }
+                }
+                return self::default_document();
+            }
+            theme_repository::ensure_ready(theme_repository::PURPOSE_NEWSLETTER);
+            $themeid = design::resolve_themeid(null, theme_repository::PURPOSE_NEWSLETTER);
             if ($themeid > 0) {
                 $theme = theme_repository::get($themeid);
                 $raw = (string) ($theme->blocks ?? '');
@@ -256,8 +268,10 @@ class design_builder {
         $html = self::render_html($doc);
 
         if (theme_repository::table_exists()) {
-            theme_repository::ensure_ready();
-            $themeid = design::resolve_themeid($themeid);
+            if (!($themeid && $themeid > 0)) {
+                theme_repository::ensure_ready(theme_repository::PURPOSE_NEWSLETTER);
+                $themeid = design::resolve_themeid(null, theme_repository::PURPOSE_NEWSLETTER);
+            }
             if ($themeid > 0) {
                 theme_repository::update($themeid, [
                     'blocks' => $json,

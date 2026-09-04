@@ -57,7 +57,11 @@ class cid_embed {
     }
 
     /**
-     * Rewrite HTML img src for local newsletter files to cid: and return embeds.
+     * Rewrite HTML img src for local Moodle files to cid: and return embeds.
+     *
+     * Supports newsletter design/message files plus digest course/forum images.
+     * External URLs that e-mail clients cannot fetch (auth / private host) are
+     * inlined so logos and course overview images display reliably.
      *
      * @param string $html
      * @return array{0: string, 1: array<int, array{cid:string, content:string, filename:string, mimetype:string}>}
@@ -117,7 +121,49 @@ class cid_embed {
     }
 
     /**
-     * Resolve a Moodle pluginfile / tokenpluginfile URL to a stored_file of this plugin.
+     * Whether this component/filearea may be CID-embedded into outgoing mail.
+     *
+     * @param string $component
+     * @param string $filearea
+     * @return bool
+     */
+    public static function is_allowed_area(string $component, string $filearea): bool {
+        if ($component === 'local_zsk_local_newsletter') {
+            return in_array($filearea, [
+                design::FILEAREA_LOGO,
+                design::FILEAREA_MESSAGE,
+                design::FILEAREA_MESSAGE_TEST,
+            ], true);
+        }
+        // Digest / course card images (pluginfile URLs are often unreachable from mail clients).
+        if ($component === 'course' && $filearea === 'overviewfiles') {
+            return true;
+        }
+        if ($component === 'mod_forum' && in_array($filearea, ['intro', 'attachment', 'post'], true)) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Areas where Moodle omits itemid from the pluginfile URL (stored as itemid 0).
+     *
+     * @param string $component
+     * @param string $filearea
+     * @return bool
+     */
+    protected static function url_omits_itemid(string $component, string $filearea): bool {
+        if ($component === 'course' && $filearea === 'overviewfiles') {
+            return true;
+        }
+        if ($component === 'mod_forum' && $filearea === 'intro') {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Resolve a Moodle pluginfile / tokenpluginfile URL to a stored_file.
      *
      * @param string $src
      * @return \stored_file|null
@@ -141,38 +187,45 @@ class cid_embed {
         if (preg_match('#/(?:token)?pluginfile\.php/(.+)$#', $path, $m)) {
             $parts = explode('/', $m[1]);
         }
-        if (empty($parts) || count($parts) < 5) {
+        if (empty($parts) || count($parts) < 4) {
             return null;
         }
 
-        // tokenpluginfile: token / contextid / component / filearea / itemid / … / filename
-        // pluginfile: contextid / component / filearea / itemid / … / filename
+        // tokenpluginfile: token / contextid / component / filearea / …
+        // pluginfile: contextid / component / filearea / …
         if (!ctype_digit($parts[0]) && isset($parts[1]) && ctype_digit($parts[1])) {
             array_shift($parts); // Drop token.
         }
 
-        if (count($parts) < 5) {
+        if (count($parts) < 4) {
             return null;
         }
 
         $contextid = (int) array_shift($parts);
-        $component = array_shift($parts);
-        $filearea = array_shift($parts);
-        $itemid = (int) array_shift($parts);
-        $filename = urldecode(array_pop($parts));
-        $filepath = $parts ? '/' . implode('/', array_map('urldecode', $parts)) . '/' : '/';
+        $component = (string) array_shift($parts);
+        $filearea = (string) array_shift($parts);
 
-        if ($component !== 'local_zsk_local_newsletter') {
+        if (!self::is_allowed_area($component, $filearea)) {
             return null;
         }
-        $allowed = [
-            design::FILEAREA_LOGO,
-            design::FILEAREA_MESSAGE,
-            design::FILEAREA_MESSAGE_TEST,
-        ];
-        if (!in_array($filearea, $allowed, true)) {
+
+        if (self::url_omits_itemid($component, $filearea)) {
+            $itemid = 0;
+        } else {
+            if (empty($parts) || !ctype_digit((string) $parts[0])) {
+                // Tolerant fallback: treat missing itemid as 0 for allowed areas.
+                $itemid = 0;
+            } else {
+                $itemid = (int) array_shift($parts);
+            }
+        }
+
+        if (empty($parts)) {
             return null;
         }
+
+        $filename = urldecode((string) array_pop($parts));
+        $filepath = $parts ? '/' . implode('/', array_map('urldecode', $parts)) . '/' : '/';
 
         $fs = get_file_storage();
         $file = $fs->get_file($contextid, $component, $filearea, $itemid, $filepath, $filename);
@@ -180,11 +233,21 @@ class cid_embed {
             return $file;
         }
 
-        // Fallback: match by filename in the area.
+        // Fallback: match by filename in the area (any filepath).
         $candidates = $fs->get_area_files($contextid, $component, $filearea, $itemid, 'filename', false);
         foreach ($candidates as $candidate) {
             if ($candidate->get_filename() === $filename) {
                 return $candidate;
+            }
+        }
+
+        // overviewfiles sometimes queried with false itemid filter — try all itemids.
+        if ($itemid === 0 && self::url_omits_itemid($component, $filearea)) {
+            $candidates = $fs->get_area_files($contextid, $component, $filearea, false, 'filename', false);
+            foreach ($candidates as $candidate) {
+                if ($candidate->get_filename() === $filename && !$candidate->is_directory()) {
+                    return $candidate;
+                }
             }
         }
 

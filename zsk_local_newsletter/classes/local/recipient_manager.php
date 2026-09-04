@@ -75,8 +75,18 @@ class recipient_manager {
         global $DB;
 
         list($fromwhere, $params) = self::build_from_where($query, $status);
+
+        $consentselect = '';
+        if (self::optin_consent_fields_exist()) {
+            $consentselect = ', oi.consent_version AS consent_version,
+                       oi.consent_text AS consent_text,
+                       oi.consent_lang AS consent_lang';
+        }
+
         $sql = "SELECT u.id, u.firstname, u.lastname, u.email,
                        oi.timecreated AS optin_time,
+                       oi.source AS optin_source
+                       {$consentselect},
                        oo.timecreated AS optout_time,
                        bl.timecreated AS blocked_time
                 {$fromwhere}
@@ -84,6 +94,29 @@ class recipient_manager {
 
         $limitfrom = max(0, $page) * max(1, $perpage);
         return $DB->get_records_sql($sql, $params, $limitfrom, $perpage);
+    }
+
+    /**
+     * Whether opt-in consent audit columns exist.
+     *
+     * @return bool
+     */
+    public static function optin_consent_fields_exist(): bool {
+        global $DB;
+        static $exists = null;
+
+        if ($exists !== null) {
+            return $exists;
+        }
+
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('local_zsk_local_newsletter_optin');
+        $exists = $dbman->table_exists($table)
+            && $dbman->field_exists($table, new \xmldb_field('consent_version'))
+            && $dbman->field_exists($table, new \xmldb_field('consent_text'))
+            && $dbman->field_exists($table, new \xmldb_field('consent_lang'));
+
+        return $exists;
     }
 
     /**

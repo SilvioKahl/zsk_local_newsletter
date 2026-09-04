@@ -141,7 +141,7 @@ class mailer {
     }
 
     /**
-     * From user labelled with the Moodle site name (not the generic noreply string).
+     * From user labelled with the configured website display name (consent_website_name).
      *
      * @return \stdClass
      */
@@ -153,10 +153,20 @@ class mailer {
     }
 
     /**
+     * Prefer plugin setting consent_website_name, then Moodle site fullname.
+     *
      * @return string
      */
     public static function get_sender_display_name(): string {
         global $SITE;
+
+        $configured = trim((string) get_config('local_zsk_local_newsletter', 'consent_website_name'));
+        if ($configured !== '') {
+            $name = format_string($configured, true, ['context' => \context_system::instance()]);
+            if ($name !== '') {
+                return $name;
+            }
+        }
 
         if (!empty($SITE->fullname)) {
             $name = format_string($SITE->fullname, true, ['context' => \context_system::instance()]);

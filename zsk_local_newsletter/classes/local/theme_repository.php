@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Newsletter design themes (multiple masks).
+ * Design themes for newsletter and digest.
  *
  * @package    local_zsk_local_newsletter
  * @copyright  2025 Silvio Kuhn
@@ -32,7 +32,11 @@ defined('MOODLE_INTERNAL') || die();
 class theme_repository {
 
     public const TABLE = 'local_zsk_local_newsletter_theme';
+    public const PURPOSE_NEWSLETTER = 'newsletter';
+    public const PURPOSE_DIGEST = 'digest';
+
     public const CONFIG_ACTIVE = 'design_active_themeid';
+    public const CONFIG_ACTIVE_DIGEST = 'design_active_digest_themeid';
 
     /**
      * @return bool
@@ -43,24 +47,93 @@ class theme_repository {
     }
 
     /**
-     * Ensure at least one theme exists (migrate legacy config if needed).
+     * Whether the purpose column exists.
      *
-     * @return void
+     * @return bool
      */
-    public static function ensure_ready(): void {
-        if (!self::table_exists()) {
-            return;
-        }
+    public static function purpose_field_exists(): bool {
         global $DB;
-        if ($DB->count_records(self::TABLE) > 0) {
-            self::ensure_active_valid();
-            return;
+        static $exists = null;
+        if ($exists !== null) {
+            return $exists;
         }
-        self::migrate_from_config();
+        if (!self::table_exists()) {
+            $exists = false;
+            return false;
+        }
+        $exists = $DB->get_manager()->field_exists(self::TABLE, 'purpose');
+        return $exists;
     }
 
     /**
-     * Import legacy design_html / design_blocks / design_logourl into theme #1.
+     * Normalize purpose to a known value.
+     *
+     * @param string $purpose
+     * @return string
+     */
+    public static function normalize_purpose(string $purpose): string {
+        return $purpose === self::PURPOSE_DIGEST ? self::PURPOSE_DIGEST : self::PURPOSE_NEWSLETTER;
+    }
+
+    /**
+     * Config key for the active theme of a purpose.
+     *
+     * @param string $purpose
+     * @return string
+     */
+    public static function active_config_key(string $purpose): string {
+        $purpose = self::normalize_purpose($purpose);
+        return $purpose === self::PURPOSE_DIGEST ? self::CONFIG_ACTIVE_DIGEST : self::CONFIG_ACTIVE;
+    }
+
+    /**
+     * Ensure themes exist for a purpose (migrate / seed samples if needed).
+     *
+     * @param string $purpose
+     * @return void
+     */
+    public static function ensure_ready(string $purpose = self::PURPOSE_NEWSLETTER): void {
+        if (!self::table_exists()) {
+            return;
+        }
+        $purpose = self::normalize_purpose($purpose);
+        global $DB;
+
+        $count = self::count_for_purpose($purpose);
+        if ($count > 0) {
+            self::ensure_active_valid($purpose);
+            return;
+        }
+
+        if ($purpose === self::PURPOSE_NEWSLETTER) {
+            // Prefer legacy single-theme migration; then add remaining sample presets.
+            if ($DB->count_records(self::TABLE) === 0) {
+                self::migrate_from_config();
+            }
+            self::seed_presets($purpose, false);
+        } else {
+            self::seed_presets($purpose, true);
+        }
+        self::ensure_active_valid($purpose);
+    }
+
+    /**
+     * Count themes for a purpose (or all rows if purpose column missing).
+     *
+     * @param string $purpose
+     * @return int
+     */
+    public static function count_for_purpose(string $purpose): int {
+        global $DB;
+        $purpose = self::normalize_purpose($purpose);
+        if (!self::purpose_field_exists()) {
+            return $purpose === self::PURPOSE_NEWSLETTER ? (int) $DB->count_records(self::TABLE) : 0;
+        }
+        return (int) $DB->count_records(self::TABLE, ['purpose' => $purpose]);
+    }
+
+    /**
+     * Import legacy design_html / design_blocks / design_logourl into theme #1 (newsletter).
      *
      * @return int New theme id.
      */
@@ -95,48 +168,148 @@ class theme_repository {
             'timecreated' => $now,
             'timemodified' => $now,
         ];
+        if (self::purpose_field_exists()) {
+            $record->purpose = self::PURPOSE_NEWSLETTER;
+        }
         $id = (int) $DB->insert_record(self::TABLE, $record);
         set_config(self::CONFIG_ACTIVE, $id, 'local_zsk_local_newsletter');
 
-        // Move legacy logo files from itemid 0 → theme id.
         self::copy_logo_area(0, $id);
 
         return $id;
     }
 
     /**
+     * Seed built-in sample themes for a purpose.
+     *
+     * @param string $purpose
+     * @param bool $forceemptycreate Create even when themes already exist (only missing presets by name).
+     * @return int Number of themes created
+     */
+    public static function seed_presets(string $purpose, bool $forceemptycreate = true): int {
+        global $DB;
+
+        if (!self::table_exists()) {
+            return 0;
+        }
+        $purpose = self::normalize_purpose($purpose);
+        $created = 0;
+        $existingnames = [];
+        foreach (self::get_records_for_purpose($purpose) as $theme) {
+            $existingnames[\core_text::strtolower(trim($theme->name))] = true;
+        }
+
+        $firstid = 0;
+        foreach (theme_presets::all() as $preset) {
+            $name = get_string($preset['namekey'], 'local_zsk_local_newsletter');
+            $key = \core_text::strtolower(trim($name));
+            if (isset($existingnames[$key])) {
+                continue;
+            }
+
+            $doc = design_builder::normalize_document($preset['document']);
+            $now = time();
+            $record = (object) [
+                'name' => $name,
+                'html' => design_builder::render_html($doc),
+                'blocks' => json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'logourl' => '',
+                'timecreated' => $now,
+                'timemodified' => $now,
+            ];
+            if (self::purpose_field_exists()) {
+                $record->purpose = $purpose;
+            }
+            $id = (int) $DB->insert_record(self::TABLE, $record);
+            if ($firstid === 0) {
+                $firstid = $id;
+            }
+            $existingnames[$key] = true;
+            $created++;
+        }
+
+        if ($created > 0) {
+            $cfg = self::active_config_key($purpose);
+            $active = (int) get_config('local_zsk_local_newsletter', $cfg);
+            if ($active <= 0 || !$DB->record_exists(self::TABLE, ['id' => $active])) {
+                if ($firstid > 0) {
+                    set_config($cfg, $firstid, 'local_zsk_local_newsletter');
+                } else {
+                    self::ensure_active_valid($purpose);
+                }
+            }
+        }
+
+        return $created;
+    }
+
+    /**
+     * @param string $purpose
+     * @return \stdClass[]
+     */
+    public static function get_records_for_purpose(string $purpose): array {
+        global $DB;
+        $purpose = self::normalize_purpose($purpose);
+        if (!self::purpose_field_exists()) {
+            return $purpose === self::PURPOSE_NEWSLETTER
+                ? $DB->get_records(self::TABLE, null, 'name ASC, id ASC')
+                : [];
+        }
+        return $DB->get_records(self::TABLE, ['purpose' => $purpose], 'name ASC, id ASC');
+    }
+
+    /**
+     * @param string $purpose
      * @return void
      */
-    public static function ensure_active_valid(): void {
+    public static function ensure_active_valid(string $purpose = self::PURPOSE_NEWSLETTER): void {
         global $DB;
-        $active = (int) get_config('local_zsk_local_newsletter', self::CONFIG_ACTIVE);
-        if ($active > 0 && $DB->record_exists(self::TABLE, ['id' => $active])) {
-            return;
+        $purpose = self::normalize_purpose($purpose);
+        $cfg = self::active_config_key($purpose);
+        $active = (int) get_config('local_zsk_local_newsletter', $cfg);
+
+        if ($active > 0) {
+            if (self::purpose_field_exists()) {
+                if ($DB->record_exists(self::TABLE, ['id' => $active, 'purpose' => $purpose])) {
+                    return;
+                }
+            } else if ($DB->record_exists(self::TABLE, ['id' => $active])) {
+                return;
+            }
         }
-        $first = $DB->get_field_sql('SELECT MIN(id) FROM {' . self::TABLE . '}');
-        if ($first) {
-            set_config(self::CONFIG_ACTIVE, (int) $first, 'local_zsk_local_newsletter');
+
+        $records = self::get_records_for_purpose($purpose);
+        if (!empty($records)) {
+            $first = reset($records);
+            set_config($cfg, (int) $first->id, 'local_zsk_local_newsletter');
         }
     }
 
     /**
+     * @param string $purpose
      * @return int
      */
-    public static function get_active_id(): int {
-        self::ensure_ready();
-        return (int) get_config('local_zsk_local_newsletter', self::CONFIG_ACTIVE);
+    public static function get_active_id(string $purpose = self::PURPOSE_NEWSLETTER): int {
+        self::ensure_ready($purpose);
+        return (int) get_config('local_zsk_local_newsletter', self::active_config_key($purpose));
     }
 
     /**
      * @param int $themeid
+     * @param string $purpose
      * @return void
      */
-    public static function set_active(int $themeid): void {
+    public static function set_active(int $themeid, string $purpose = self::PURPOSE_NEWSLETTER): void {
         global $DB;
-        if ($themeid <= 0 || !$DB->record_exists(self::TABLE, ['id' => $themeid])) {
+        $purpose = self::normalize_purpose($purpose);
+        $params = ['id' => $themeid];
+        if (self::purpose_field_exists()) {
+            $params['purpose'] = $purpose;
+        }
+        if ($themeid <= 0 || !$DB->record_exists(self::TABLE, $params)) {
             throw new \moodle_exception('invalidtheme', 'local_zsk_local_newsletter');
         }
-        set_config(self::CONFIG_ACTIVE, $themeid, 'local_zsk_local_newsletter');
+        set_config(self::active_config_key($purpose), $themeid, 'local_zsk_local_newsletter');
     }
 
     /**
@@ -145,29 +318,32 @@ class theme_repository {
      */
     public static function get(int $themeid): \stdClass {
         global $DB;
-        self::ensure_ready();
         $record = $DB->get_record(self::TABLE, ['id' => $themeid]);
         if (!$record) {
             throw new \moodle_exception('invalidtheme', 'local_zsk_local_newsletter');
+        }
+        if (!isset($record->purpose) || $record->purpose === '') {
+            $record->purpose = self::PURPOSE_NEWSLETTER;
         }
         return $record;
     }
 
     /**
+     * @param string $purpose
      * @return \stdClass
      */
-    public static function get_active(): \stdClass {
-        return self::get(self::get_active_id());
+    public static function get_active(string $purpose = self::PURPOSE_NEWSLETTER): \stdClass {
+        return self::get(self::get_active_id($purpose));
     }
 
     /**
+     * @param string $purpose
      * @return array<int,string>
      */
-    public static function get_menu(): array {
-        global $DB;
-        self::ensure_ready();
+    public static function get_menu(string $purpose = self::PURPOSE_NEWSLETTER): array {
+        self::ensure_ready($purpose);
         $menu = [];
-        foreach ($DB->get_records(self::TABLE, null, 'name ASC, id ASC') as $theme) {
+        foreach (self::get_records_for_purpose($purpose) as $theme) {
             $menu[(int) $theme->id] = $theme->name;
         }
         return $menu;
@@ -176,11 +352,13 @@ class theme_repository {
     /**
      * @param string $name
      * @param int|null $fromid Duplicate source theme id.
+     * @param string $purpose
      * @return int
      */
-    public static function create(string $name, ?int $fromid = null): int {
+    public static function create(string $name, ?int $fromid = null, string $purpose = self::PURPOSE_NEWSLETTER): int {
         global $DB;
-        self::ensure_ready();
+        $purpose = self::normalize_purpose($purpose);
+        self::ensure_ready($purpose);
         $name = trim($name);
         if ($name === '') {
             $name = get_string('theme_untitled', 'local_zsk_local_newsletter');
@@ -197,6 +375,9 @@ class theme_repository {
                 'timecreated' => $now,
                 'timemodified' => $now,
             ];
+            if (self::purpose_field_exists()) {
+                $record->purpose = $purpose;
+            }
             $id = (int) $DB->insert_record(self::TABLE, $record);
             self::copy_logo_area($fromid, $id);
             return $id;
@@ -211,18 +392,21 @@ class theme_repository {
             'timecreated' => $now,
             'timemodified' => $now,
         ];
+        if (self::purpose_field_exists()) {
+            $record->purpose = $purpose;
+        }
         return (int) $DB->insert_record(self::TABLE, $record);
     }
 
     /**
      * @param int $themeid
-     * @param array $fields name|html|blocks|logourl
+     * @param array $fields name|html|blocks|logourl|purpose
      * @return void
      */
     public static function update(int $themeid, array $fields): void {
         global $DB;
         $record = self::get($themeid);
-        foreach (['name', 'html', 'blocks', 'logourl'] as $key) {
+        foreach (['name', 'html', 'blocks', 'logourl', 'purpose'] as $key) {
             if (array_key_exists($key, $fields)) {
                 $record->{$key} = $fields[$key];
             }
@@ -233,19 +417,24 @@ class theme_repository {
 
     /**
      * @param int $themeid
+     * @param string $purpose
      * @return void
      */
-    public static function delete(int $themeid): void {
+    public static function delete(int $themeid, string $purpose = self::PURPOSE_NEWSLETTER): void {
         global $DB;
-        self::ensure_ready();
-        if ($DB->count_records(self::TABLE) <= 1) {
+        $purpose = self::normalize_purpose($purpose);
+        self::ensure_ready($purpose);
+        if (self::count_for_purpose($purpose) <= 1) {
             throw new \moodle_exception('theme_cannot_delete_last', 'local_zsk_local_newsletter');
         }
-        self::get($themeid); // Throws if missing.
+        $theme = self::get($themeid);
+        if (self::purpose_field_exists() && self::normalize_purpose((string) $theme->purpose) !== $purpose) {
+            throw new \moodle_exception('invalidtheme', 'local_zsk_local_newsletter');
+        }
         $DB->delete_records(self::TABLE, ['id' => $themeid]);
         self::delete_logo_area($themeid);
-        if (self::get_active_id() === $themeid) {
-            self::ensure_active_valid();
+        if (self::get_active_id($purpose) === $themeid) {
+            self::ensure_active_valid($purpose);
         }
     }
 

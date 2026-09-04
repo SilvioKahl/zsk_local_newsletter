@@ -23,7 +23,8 @@ Site-wide newsletter tool for Moodle: manual mailings to filtered user groups, r
 - CID embedding of logo/body images in outgoing mail (or public pluginfile URLs)
 - Image upload in the content editor
 - Reusable footers with placeholders `{sitename}`, `{siteurl}`
-- Per-user opt-in (required) and opt-out with signed unsubscribe links
+- Per-user double opt-in (confirmation e-mail) and opt-out with signed unsubscribe links
+- Profile page link for self-service newsletter preferences
 - Login consent popup for users who have not yet chosen
 - Admin recipient management (search, status filter, block/unblock)
 - Subscribe page at `/local/zsk_local_newsletter/subscribe.php`
@@ -42,7 +43,8 @@ Site-wide newsletter tool for Moodle: manual mailings to filtered user groups, r
 | Manage access | `/local/zsk_local_newsletter/manageaccess.php` |
 | Manage recipients | `/local/zsk_local_newsletter/manage_recipients.php` |
 | Help | `/local/zsk_local_newsletter/help.php` |
-| Subscribe | `/local/zsk_local_newsletter/subscribe.php` |
+| Subscribe / preferences | `/local/zsk_local_newsletter/subscribe.php` |
+| Confirm double opt-in | `/local/zsk_local_newsletter/confirm.php` |
 | Unsubscribe | `/local/zsk_local_newsletter/unsubscribe.php` |
 
 ## Migration from `local_newsletter`

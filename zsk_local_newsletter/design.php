@@ -33,49 +33,63 @@ use local_zsk_local_newsletter\local\theme_repository;
 require_login();
 local_zsk_local_newsletter_require_manage();
 
+if (!isset($designpurpose)) {
+    $designpurpose = theme_repository::PURPOSE_NEWSLETTER;
+}
+$designpurpose = theme_repository::normalize_purpose((string) $designpurpose);
+$designscript = ($designpurpose === theme_repository::PURPOSE_DIGEST) ? 'design_digest.php' : 'design.php';
+$designtitlekey = ($designpurpose === theme_repository::PURPOSE_DIGEST) ? 'menu_design_digest' : 'menu_design';
+$designintrokey = ($designpurpose === theme_repository::PURPOSE_DIGEST) ? 'design_digest_intro' : 'design_intro';
+$previewheadlinekey = ($designpurpose === theme_repository::PURPOSE_DIGEST)
+    ? 'design_digest_preview_headline'
+    : 'design_preview_headline';
+$previewbodykey = ($designpurpose === theme_repository::PURPOSE_DIGEST)
+    ? 'design_digest_preview_body'
+    : 'design_preview_body';
+
 $context = context_system::instance();
-theme_repository::ensure_ready();
+theme_repository::ensure_ready($designpurpose);
 
 $themeid = optional_param('themeid', 0, PARAM_INT);
 $action = optional_param('action', '', PARAM_ALPHA);
 
 $PAGE->set_context($context);
-$PAGE->set_url(new moodle_url('/local/zsk_local_newsletter/design.php', $themeid ? ['themeid' => $themeid] : []));
+$PAGE->set_url(new moodle_url('/local/zsk_local_newsletter/' . $designscript, $themeid ? ['themeid' => $themeid] : []));
 $PAGE->set_pagelayout('admin');
-$PAGE->set_title(get_string('design_title', 'local_zsk_local_newsletter'));
-$PAGE->set_heading(get_string('design_title', 'local_zsk_local_newsletter'));
+$PAGE->set_title(get_string($designtitlekey, 'local_zsk_local_newsletter'));
+$PAGE->set_heading(get_string($designtitlekey, 'local_zsk_local_newsletter'));
 
 global $CFG, $SITE;
 
 if ($action !== '' && confirm_sesskey()) {
     try {
         if ($action === 'activate' && $themeid > 0) {
-            theme_repository::set_active($themeid);
+            theme_repository::set_active($themeid, $designpurpose);
             \core\notification::success(get_string('theme_activated', 'local_zsk_local_newsletter'));
         } else if ($action === 'create') {
-            $themeid = theme_repository::create(get_string('theme_untitled', 'local_zsk_local_newsletter'));
+            $themeid = theme_repository::create(get_string('theme_untitled', 'local_zsk_local_newsletter'), null, $designpurpose);
             \core\notification::success(get_string('theme_created', 'local_zsk_local_newsletter'));
         } else if ($action === 'duplicate' && $themeid > 0) {
             $source = theme_repository::get($themeid);
-            $themeid = theme_repository::create($source->name . ' (Copy)', $themeid);
+            $themeid = theme_repository::create($source->name . ' (Copy)', $themeid, $designpurpose);
             \core\notification::success(get_string('theme_duplicated', 'local_zsk_local_newsletter'));
         } else if ($action === 'delete' && $themeid > 0) {
-            theme_repository::delete($themeid);
-            $themeid = theme_repository::get_active_id();
+            theme_repository::delete($themeid, $designpurpose);
+            $themeid = theme_repository::get_active_id($designpurpose);
             \core\notification::success(get_string('theme_deleted', 'local_zsk_local_newsletter'));
         }
     } catch (moodle_exception $e) {
         \core\notification::error($e->getMessage());
-        $themeid = theme_repository::get_active_id();
+        $themeid = theme_repository::get_active_id($designpurpose);
     }
-    redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
+    redirect(new moodle_url('/local/zsk_local_newsletter/' . $designscript, ['themeid' => $themeid]));
 }
 
-if ($themeid <= 0 || !array_key_exists($themeid, theme_repository::get_menu())) {
-    $themeid = theme_repository::get_active_id();
+if ($themeid <= 0 || !array_key_exists($themeid, theme_repository::get_menu($designpurpose))) {
+    $themeid = theme_repository::get_active_id($designpurpose);
 }
 $theme = theme_repository::get($themeid);
-$activeid = theme_repository::get_active_id();
+$activeid = theme_repository::get_active_id($designpurpose);
 
 $filemanageroptions = [
     'subdirs' => 0,
@@ -84,7 +98,10 @@ $filemanageroptions = [
     'accepted_types' => ['.png', '.jpg', '.jpeg', '.gif', '.webp'],
 ];
 
-$form = new design_form(null, ['filemanageroptions' => $filemanageroptions]);
+$form = new design_form(null, [
+    'filemanageroptions' => $filemanageroptions,
+    'introkey' => $designintrokey,
+]);
 
 $draftid = file_get_submitted_draft_itemid('design_logo');
 file_prepare_draft_area(
@@ -124,7 +141,7 @@ if ($form->is_cancelled()) {
     redirect(new moodle_url('/local/zsk_local_newsletter/index.php'));
 }
 
-if ($data = $form->get_data()) {
+    if ($data = $form->get_data()) {
     require_sesskey();
     $themeid = (int) ($data->themeid ?? $themeid);
 
@@ -132,7 +149,7 @@ if ($data = $form->get_data()) {
         $defaultdoc = design_builder::default_document();
         design_builder::save_document($defaultdoc, $themeid);
         \core\notification::success(get_string('design_reset_done', 'local_zsk_local_newsletter'));
-        redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
+        redirect(new moodle_url('/local/zsk_local_newsletter/' . $designscript, ['themeid' => $themeid]));
     }
 
     $name = trim((string) ($data->theme_name ?? ''));
@@ -140,23 +157,29 @@ if ($data = $form->get_data()) {
         $name = get_string('theme_untitled', 'local_zsk_local_newsletter');
     }
 
-    $doc = null;
-    if (!empty($data->design_blocks)) {
-        $doc = design_builder::decode_json((string) $data->design_blocks);
-    }
+    $rawblocks = isset($data->design_blocks) ? trim((string) $data->design_blocks) : '';
+    $doc = $rawblocks !== '' ? design_builder::decode_json($rawblocks) : null;
 
     if ($doc !== null) {
         design_builder::save_document($doc, $themeid);
         $html = design_builder::render_html($doc);
     } else {
-        $html = isset($data->design_html) ? (string) $data->design_html : '';
+        // Accidental empty builder payload: keep existing blocks, update HTML only if provided.
+        $existing = theme_repository::get($themeid);
+        $html = isset($data->design_html) ? (string) $data->design_html : (string) $existing->html;
         if (trim($html) === '') {
             $html = design::default_html();
         }
-        theme_repository::update($themeid, [
+        $update = [
             'html' => $html,
-            'blocks' => '',
-        ]);
+        ];
+        // Only clear blocks when the admin explicitly edited HTML without builder JSON.
+        if ($rawblocks === '' && trim((string) ($existing->blocks ?? '')) !== ''
+                && trim($html) !== trim((string) $existing->html)) {
+            // Manual HTML edit without builder sync — keep blocks for round-trip safety.
+            // Do not wipe structured layout.
+        }
+        theme_repository::update($themeid, $update);
     }
 
     $logourl = isset($data->design_logourl) ? trim((string) $data->design_logourl) : '';
@@ -184,7 +207,7 @@ if ($data = $form->get_data()) {
     }
 
     \core\notification::success(get_string('design_saved', 'local_zsk_local_newsletter'));
-    redirect(new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $themeid]));
+    redirect(new moodle_url('/local/zsk_local_newsletter/' . $designscript, ['themeid' => $themeid]));
 }
 
 echo $OUTPUT->header();
@@ -197,7 +220,7 @@ echo html_writer::div(
 );
 
 // Theme toolbar.
-$menu = theme_repository::get_menu();
+$menu = theme_repository::get_menu($designpurpose);
 $themelinks = [];
 foreach ($menu as $id => $label) {
     $name = format_string($label);
@@ -206,7 +229,7 @@ foreach ($menu as $id => $label) {
     }
     $class = ((int) $id === $themeid) ? 'btn btn-sm btn-primary mr-1 mb-1' : 'btn btn-sm btn-outline-secondary mr-1 mb-1';
     $themelinks[] = html_writer::link(
-        new moodle_url('/local/zsk_local_newsletter/design.php', ['themeid' => $id]),
+        new moodle_url('/local/zsk_local_newsletter/' . $designscript, ['themeid' => $id]),
         $name,
         ['class' => $class]
     );
@@ -219,12 +242,12 @@ echo html_writer::div(
 
 $actions = [];
 $actions[] = html_writer::link(
-    new moodle_url('/local/zsk_local_newsletter/design.php', ['action' => 'create', 'sesskey' => sesskey()]),
+    new moodle_url('/local/zsk_local_newsletter/' . $designscript, ['action' => 'create', 'sesskey' => sesskey()]),
     get_string('theme_create', 'local_zsk_local_newsletter'),
     ['class' => 'btn btn-sm btn-secondary mr-1 mb-1']
 );
 $actions[] = html_writer::link(
-    new moodle_url('/local/zsk_local_newsletter/design.php', [
+    new moodle_url('/local/zsk_local_newsletter/' . $designscript, [
         'action' => 'duplicate', 'themeid' => $themeid, 'sesskey' => sesskey(),
     ]),
     get_string('theme_duplicate', 'local_zsk_local_newsletter'),
@@ -232,7 +255,7 @@ $actions[] = html_writer::link(
 );
 if ($themeid !== $activeid) {
     $actions[] = html_writer::link(
-        new moodle_url('/local/zsk_local_newsletter/design.php', [
+        new moodle_url('/local/zsk_local_newsletter/' . $designscript, [
             'action' => 'activate', 'themeid' => $themeid, 'sesskey' => sesskey(),
         ]),
         get_string('theme_activate', 'local_zsk_local_newsletter'),
@@ -246,7 +269,7 @@ if ($themeid !== $activeid) {
 }
 if (count($menu) > 1) {
     $actions[] = html_writer::link(
-        new moodle_url('/local/zsk_local_newsletter/design.php', [
+        new moodle_url('/local/zsk_local_newsletter/' . $designscript, [
             'action' => 'delete', 'themeid' => $themeid, 'sesskey' => sesskey(),
         ]),
         get_string('theme_delete', 'local_zsk_local_newsletter'),
@@ -378,11 +401,11 @@ $PAGE->requires->js_call_amd('local_zsk_local_newsletter/design_builder', 'init'
     'preserveHtml' => $preservehtml,
     'strings' => $strings,
     'samples' => [
-        'headline' => get_string('design_preview_headline', 'local_zsk_local_newsletter'),
-        'body' => get_string('design_preview_body', 'local_zsk_local_newsletter'),
+        'headline' => get_string($previewheadlinekey, 'local_zsk_local_newsletter'),
+        'body' => get_string($previewbodykey, 'local_zsk_local_newsletter'),
         'sitename' => format_string($SITE->fullname),
         'siteurl' => $CFG->wwwroot,
-        'logourl' => design::get_logourl($themeid),
+        'logourl' => design::get_logourl($themeid, $designpurpose),
     ],
 ]]);
 

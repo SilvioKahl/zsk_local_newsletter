@@ -73,12 +73,12 @@ HTML;
      * @param int|null $themeid
      * @return int
      */
-    public static function resolve_themeid(?int $themeid = null): int {
+    public static function resolve_themeid(?int $themeid = null, string $purpose = theme_repository::PURPOSE_NEWSLETTER): int {
         if ($themeid && $themeid > 0) {
             return $themeid;
         }
         if (theme_repository::table_exists()) {
-            return theme_repository::get_active_id();
+            return theme_repository::get_active_id($purpose);
         }
         return 0;
     }
@@ -87,12 +87,19 @@ HTML;
      * Stored design HTML or default.
      *
      * @param int|null $themeid
+     * @param string $purpose
      * @return string
      */
-    public static function get_html(?int $themeid = null): string {
+    public static function get_html(?int $themeid = null, string $purpose = theme_repository::PURPOSE_NEWSLETTER): string {
         if (theme_repository::table_exists()) {
-            theme_repository::ensure_ready();
-            $themeid = self::resolve_themeid($themeid);
+            if ($themeid && $themeid > 0) {
+                $theme = theme_repository::get($themeid);
+                if (trim((string) $theme->html) !== '') {
+                    return (string) $theme->html;
+                }
+            }
+            theme_repository::ensure_ready($purpose);
+            $themeid = self::resolve_themeid(null, $purpose);
             if ($themeid > 0) {
                 $theme = theme_repository::get($themeid);
                 if (trim((string) $theme->html) !== '') {
@@ -112,12 +119,15 @@ HTML;
      * Manual logo URL from theme / settings (optional override).
      *
      * @param int|null $themeid
+     * @param string $purpose
      * @return string
      */
-    public static function get_manual_logourl(?int $themeid = null): string {
+    public static function get_manual_logourl(?int $themeid = null, string $purpose = theme_repository::PURPOSE_NEWSLETTER): string {
         if (theme_repository::table_exists()) {
-            theme_repository::ensure_ready();
-            $themeid = self::resolve_themeid($themeid);
+            if (!($themeid && $themeid > 0)) {
+                theme_repository::ensure_ready($purpose);
+                $themeid = self::resolve_themeid(null, $purpose);
+            }
             if ($themeid > 0) {
                 $theme = theme_repository::get($themeid);
                 return trim((string) ($theme->logourl ?? ''));
@@ -131,17 +141,18 @@ HTML;
      * Absolute logo URL: manual config first, else uploaded file.
      *
      * @param int|null $themeid
+     * @param string $purpose
      * @return string Empty if none.
      */
-    public static function get_logourl(?int $themeid = null): string {
-        $manual = self::get_manual_logourl($themeid);
+    public static function get_logourl(?int $themeid = null, string $purpose = theme_repository::PURPOSE_NEWSLETTER): string {
+        $manual = self::get_manual_logourl($themeid, $purpose);
         if ($manual !== '') {
             return $manual;
         }
 
         $itemid = 0;
         if (theme_repository::table_exists()) {
-            $itemid = self::resolve_themeid($themeid);
+            $itemid = self::resolve_themeid($themeid, $purpose);
         }
 
         $context = \context_system::instance();
@@ -182,23 +193,29 @@ HTML;
     }
 
     /**
-     * Apply design mask placeholders.
+     * Apply design placeholders.
      *
      * @param string $headline Plain headline (escaped into HTML).
      * @param string $bodyhtml Message HTML (may contain images).
      * @param int|null $themeid
+     * @param string $purpose
      * @return string
      */
-    public static function apply(string $headline, string $bodyhtml, ?int $themeid = null): string {
+    public static function apply(
+        string $headline,
+        string $bodyhtml,
+        ?int $themeid = null,
+        string $purpose = theme_repository::PURPOSE_NEWSLETTER
+    ): string {
         global $CFG;
 
-        $logourl = self::get_logourl($themeid);
+        $logourl = self::get_logourl($themeid, $purpose);
         $logohtml = '';
         if ($logourl !== '') {
             $logohtml = '<img src="' . s($logourl) . '" alt="" style="max-width:240px;height:auto;border:0;" />';
         }
 
-        $template = self::normalize_placeholders(self::get_html($themeid));
+        $template = self::normalize_placeholders(self::get_html($themeid, $purpose));
         $headlinehtml = s($headline);
         $sitename = format_string($CFG->fullname);
         $siteurl = $CFG->wwwroot;
@@ -478,10 +495,16 @@ HTML;
      * @param string $headline
      * @param string $bodyhtml
      * @param int|null $themeid
+     * @param string $purpose
      * @return array{0: string, 1: string}
      */
-    public static function render_message(string $headline, string $bodyhtml, ?int $themeid = null): array {
-        $html = self::apply($headline, $bodyhtml, $themeid);
+    public static function render_message(
+        string $headline,
+        string $bodyhtml,
+        ?int $themeid = null,
+        string $purpose = theme_repository::PURPOSE_NEWSLETTER
+    ): array {
+        $html = self::apply($headline, $bodyhtml, $themeid, $purpose);
         $plain = $headline . "\n\n" . html_to_text($bodyhtml);
         return [$html, $plain];
     }

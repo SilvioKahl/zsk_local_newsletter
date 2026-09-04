@@ -41,6 +41,7 @@ echo html_writer::tag('p', get_string('index_intro', 'local_zsk_local_newsletter
 $links = [];
 if (local_zsk_local_newsletter_user_can_send()) {
     $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/compose.php'), get_string('menu_compose', 'local_zsk_local_newsletter'));
+    $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/digest_test.php'), get_string('digest_test_title', 'local_zsk_local_newsletter'));
     $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/footers.php'), get_string('menu_footers', 'local_zsk_local_newsletter'));
 }
 $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/help.php'), get_string('menu_help', 'local_zsk_local_newsletter'));
@@ -48,6 +49,7 @@ $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/help.ph
 $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/help.php', ['doc' => 'user']), get_string('help_link_user', 'local_zsk_local_newsletter'));
 if (local_zsk_local_newsletter_user_can_manage()) {
     $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/design.php'), get_string('menu_design', 'local_zsk_local_newsletter'));
+    $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/design_digest.php'), get_string('menu_design_digest', 'local_zsk_local_newsletter'));
     $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/manageaccess.php'), get_string('manageaccess', 'local_zsk_local_newsletter'));
     $links[] = html_writer::link(new moodle_url('/local/zsk_local_newsletter/manage_recipients.php'), get_string('manage_recipients', 'local_zsk_local_newsletter'));
     $links[] = html_writer::link(new moodle_url('/admin/settings.php', ['section' => 'local_zsk_local_newsletter']), get_string('menu_settings', 'local_zsk_local_newsletter'));

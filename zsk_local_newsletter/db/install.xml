@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/zsk_local_newsletter/db" VERSION="2025070915" COMMENT="Newsletter plugin tables"
+<XMLDB PATH="local/zsk_local_newsletter/db" VERSION="2025090500" COMMENT="Newsletter plugin tables"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd">
   <TABLES>
@@ -34,12 +34,36 @@
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="source" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="other" SEQUENCE="false"/>
+        <FIELD NAME="consent_version" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="consent_text" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="consent_lang" TYPE="char" LENGTH="30" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="userid" TYPE="unique" FIELDS="userid"/>
         <KEY NAME="userid_fk" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
       </KEYS>
+    </TABLE>
+    <TABLE NAME="local_zsk_local_newsletter_pending" COMMENT="Pending double opt-in confirmations">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="tokenhash" TYPE="char" LENGTH="64" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="source" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="other" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timeexpires" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="consent_version" TYPE="char" LENGTH="40" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+        <FIELD NAME="consent_text" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="consent_lang" TYPE="char" LENGTH="30" NOTNULL="true" DEFAULT="" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="userid" TYPE="unique" FIELDS="userid"/>
+        <KEY NAME="userid_fk" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="tokenhash" UNIQUE="true" FIELDS="tokenhash"/>
+      </INDEXES>
     </TABLE>
     <TABLE NAME="local_zsk_local_newsletter_sendlog" COMMENT="Newsletter send history">
       <FIELDS>
@@ -104,6 +128,7 @@
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="name" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="purpose" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="newsletter" SEQUENCE="false"/>
         <FIELD NAME="html" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="blocks" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="logourl" TYPE="char" LENGTH="500" NOTNULL="false" SEQUENCE="false"/>
@@ -113,6 +138,9 @@
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
       </KEYS>
+      <INDEXES>
+        <INDEX NAME="purpose" UNIQUE="false" FIELDS="purpose"/>
+      </INDEXES>
     </TABLE>
   </TABLES>
 </XMLDB>

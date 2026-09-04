@@ -142,15 +142,7 @@ class digest_runner {
             return $report;
         }
 
-        $subjecttemplate = (string) get_config('local_zsk_local_newsletter', 'digest_subject');
-        $subject = local_zsk_local_newsletter_replace_placeholders($subjecttemplate);
-        $introhtml = get_string('digest_intro_html', 'local_zsk_local_newsletter');
-        $introplain = get_string('digest_intro_plain', 'local_zsk_local_newsletter');
-        $bodyhtml = $introhtml . $content['html'];
-        $bodyplain = $introplain . "\n\n" . $content['plain'];
-        $footerid = (int) get_config('local_zsk_local_newsletter', 'digest_footerid');
-        [$bodyhtml, $bodyplain] = \local_zsk_local_newsletter\mailer::append_footer($bodyhtml, $bodyplain, $footerid);
-
+        [$subject, $bodyhtml, $bodyplain] = self::compose_mail_parts($content);
         $userids = array_keys($users);
         $logid = local_zsk_local_newsletter_queue_send($subject, $bodyhtml, $bodyplain, $userids, 'digest');
         digest_builder::set_last_run(time());
@@ -165,6 +157,97 @@ class digest_runner {
         $report->diagnostics[] = get_string('digest_diag_run_cron', 'local_zsk_local_newsletter');
 
         return $report;
+    }
+
+    /**
+     * Send a test digest immediately to one user (does not change lastrun).
+     *
+     * Content = latest published items (default 5), independent of prior digest runs.
+     *
+     * @param \stdClass $user
+     * @param int $limit
+     * @return \stdClass
+     */
+    public static function send_test_to_user(\stdClass $user, int $limit = digest_builder::TEST_ITEM_LIMIT): \stdClass {
+        global $CFG;
+
+        require_once($CFG->dirroot . '/local/zsk_local_newsletter/lib.php');
+
+        $report = (object) [
+            'success' => false,
+            'reason' => '',
+            'itemcount' => 0,
+            'diagnostics' => [],
+        ];
+
+        if (!local_zsk_local_newsletter_email_delivery_enabled()) {
+            $report->reason = 'email_delivery_disabled';
+            $report->diagnostics[] = get_string('digest_diag_email_disabled', 'local_zsk_local_newsletter');
+            return $report;
+        }
+
+        if (!empty($CFG->noemailever)) {
+            $report->reason = 'noemailever';
+            $report->diagnostics[] = get_string('digest_diag_noemailever', 'local_zsk_local_newsletter');
+            return $report;
+        }
+
+        $content = digest_builder::build_latest($limit);
+        $report->itemcount = (int) ($content['itemcount'] ?? 0);
+        if (!$content['hascontent']) {
+            $report->reason = 'no_content';
+            $report->diagnostics[] = get_string('digest_test_no_content', 'local_zsk_local_newsletter');
+            return $report;
+        }
+
+        [$subject, $bodyhtml, $bodyplain] = self::compose_mail_parts($content);
+        $subject = get_string('compose_test_subject_prefix', 'local_zsk_local_newsletter') . $subject;
+
+        $sent = mailer::send_to_user($user, $subject, $bodyhtml, $bodyplain);
+        if (!$sent) {
+            $report->reason = 'send_failed';
+            $report->diagnostics[] = get_string('compose_test_failed', 'local_zsk_local_newsletter');
+            return $report;
+        }
+
+        $report->success = true;
+        $report->reason = 'sent';
+        $report->diagnostics[] = get_string('digest_test_sent', 'local_zsk_local_newsletter', (object) [
+            'email' => $user->email,
+            'count' => $report->itemcount,
+        ]);
+        return $report;
+    }
+
+    /**
+     * Build subject + HTML/plain bodies for digest content (design + footer).
+     *
+     * @param array{html: string, plain: string, hascontent?: bool} $content
+     * @return array{0: string, 1: string, 2: string} subject, html, plain
+     */
+    public static function compose_mail_parts(array $content): array {
+        $subject = local_zsk_local_newsletter_get_digest_subject();
+        $introhtml = local_zsk_local_newsletter_get_digest_intro_html();
+        $introplain = local_zsk_local_newsletter_get_digest_intro_plain();
+        $innerhtml = $introhtml . $content['html'];
+        $innerplain = $introplain . "\n\n" . $content['plain'];
+        $headline = local_zsk_local_newsletter_get_digest_headline();
+
+        $themeid = \local_zsk_local_newsletter\local\theme_repository::get_active_id(
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST
+        );
+        [$bodyhtml] = \local_zsk_local_newsletter\local\design::render_message(
+            $headline,
+            $innerhtml,
+            $themeid,
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST
+        );
+        $bodyplain = $headline . "\n\n" . $innerplain;
+
+        $footerid = (int) get_config('local_zsk_local_newsletter', 'digest_footerid');
+        [$bodyhtml, $bodyplain] = \local_zsk_local_newsletter\mailer::append_footer($bodyhtml, $bodyplain, $footerid);
+
+        return [$subject, $bodyhtml, $bodyplain];
     }
 
     /**

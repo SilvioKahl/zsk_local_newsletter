@@ -39,5 +39,21 @@ function xmldb_local_zsk_local_newsletter_install() {
     require_once($CFG->dirroot . '/local/zsk_local_newsletter/lib.php');
     local_zsk_local_newsletter_seed_config_defaults();
 
+    require_once($CFG->dirroot . '/local/zsk_local_newsletter/classes/local/theme_repository.php');
+    \local_zsk_local_newsletter\local\theme_repository::ensure_ready(
+        \local_zsk_local_newsletter\local\theme_repository::PURPOSE_NEWSLETTER
+    );
+    \local_zsk_local_newsletter\local\theme_repository::seed_presets(
+        \local_zsk_local_newsletter\local\theme_repository::PURPOSE_NEWSLETTER,
+        true
+    );
+    \local_zsk_local_newsletter\local\theme_repository::ensure_ready(
+        \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST
+    );
+    \local_zsk_local_newsletter\local\theme_repository::seed_presets(
+        \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST,
+        true
+    );
+
     return true;
 }

@@ -263,5 +263,185 @@ function xmldb_local_zsk_local_newsletter_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2025070915, 'local', 'zsk_local_newsletter');
     }
 
+    if ($oldversion < 2025070916) {
+        global $DB;
+        $dbman = $DB->get_manager();
+
+        $table = new xmldb_table('local_zsk_local_newsletter_pending');
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+            $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('tokenhash', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('source', XMLDB_TYPE_CHAR, '40', null, XMLDB_NOTNULL, null, 'other');
+            $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('timeexpires', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $table->add_key('userid', XMLDB_KEY_UNIQUE, ['userid']);
+            $table->add_key('userid_fk', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+            $table->add_index('tokenhash', XMLDB_INDEX_UNIQUE, ['tokenhash']);
+
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2025070916, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025070917) {
+        // Fix design builder save (JSON payload + alignment controls).
+        upgrade_plugin_savepoint(true, 2025070917, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083000) {
+        // Consent popup: website name + privacy policy URL settings.
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        upgrade_plugin_savepoint(true, 2025083000, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083001) {
+        // Consent popup: replace hard-coded site name with setting placeholder.
+        upgrade_plugin_savepoint(true, 2025083001, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083002) {
+        // Consent popup: fix privacy-link rendering crash (popup disappeared).
+        upgrade_plugin_savepoint(true, 2025083002, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083003) {
+        // Subscribe page: aligned consent copy + smaller privacy note.
+        upgrade_plugin_savepoint(true, 2025083003, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083004) {
+        // Subscribe page: remove help guide link.
+        upgrade_plugin_savepoint(true, 2025083004, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083100) {
+        // Subscribe: "Abmelden" when opted in; mail From-name = consent_website_name.
+        upgrade_plugin_savepoint(true, 2025083100, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083101) {
+        // Mail footer text + contact e-mail setting.
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        upgrade_plugin_savepoint(true, 2025083101, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025083102) {
+        // Break upgradesettings redirect loop: ensure consent_contact_email is seeded.
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        upgrade_plugin_savepoint(true, 2025083102, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090300) {
+        // Digest subject: {sitename} = website display name; repair truncated defaults.
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        local_zsk_local_newsletter_fix_digest_subject_default();
+        upgrade_plugin_savepoint(true, 2025090300, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090400) {
+        global $DB;
+        $dbman = $DB->get_manager();
+
+        // Persist consent text version + snapshot for legal auditability.
+        foreach (['local_zsk_local_newsletter_optin', 'local_zsk_local_newsletter_pending'] as $tablename) {
+            $table = new xmldb_table($tablename);
+            if (!$dbman->table_exists($table)) {
+                continue;
+            }
+
+            $field = new xmldb_field('consent_version', XMLDB_TYPE_CHAR, '40', null, XMLDB_NOTNULL, null, '');
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+
+            $field = new xmldb_field('consent_text', XMLDB_TYPE_TEXT, null, null, null, null, null);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+
+            $field = new xmldb_field('consent_lang', XMLDB_TYPE_CHAR, '30', null, XMLDB_NOTNULL, null, '');
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        upgrade_plugin_savepoint(true, 2025090400, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090500) {
+        global $DB;
+        $dbman = $DB->get_manager();
+
+        $table = new xmldb_table('local_zsk_local_newsletter_theme');
+        if ($dbman->table_exists($table)) {
+            $field = new xmldb_field('purpose', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'newsletter');
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+            $index = new xmldb_index('purpose', XMLDB_INDEX_NOTUNIQUE, ['purpose']);
+            if (!$dbman->index_exists($table, $index)) {
+                $dbman->add_index($table, $index);
+            }
+            // Existing themes are newsletter designs.
+            $DB->execute("UPDATE {local_zsk_local_newsletter_theme} SET purpose = ? WHERE purpose = '' OR purpose IS NULL",
+                ['newsletter']);
+        }
+
+        require_once(__DIR__ . '/../classes/local/theme_repository.php');
+        \local_zsk_local_newsletter\local\theme_repository::ensure_ready(
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_NEWSLETTER
+        );
+        \local_zsk_local_newsletter\local\theme_repository::seed_presets(
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_NEWSLETTER,
+            true
+        );
+        \local_zsk_local_newsletter\local\theme_repository::ensure_ready(
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST
+        );
+        \local_zsk_local_newsletter\local\theme_repository::seed_presets(
+            \local_zsk_local_newsletter\local\theme_repository::PURPOSE_DIGEST,
+            true
+        );
+
+        upgrade_plugin_savepoint(true, 2025090500, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090501) {
+        // Digest: configurable headline + intro text.
+        require_once(__DIR__ . '/../lib.php');
+        local_zsk_local_newsletter_seed_config_defaults();
+        upgrade_plugin_savepoint(true, 2025090501, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090502) {
+        // Digest cards: optional image + description; menu rename Design → Templates.
+        upgrade_plugin_savepoint(true, 2025090502, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090503) {
+        // Digest: CID-embed course overview / forum images (mail clients cannot fetch pluginfile URLs).
+        upgrade_plugin_savepoint(true, 2025090503, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090504) {
+        // Digest test send: latest 5 published items to current user.
+        upgrade_plugin_savepoint(true, 2025090504, 'local', 'zsk_local_newsletter');
+    }
+
+    if ($oldversion < 2025090505) {
+        // Digest test: tolerate older/missing local_zsk_termine constants class.
+        upgrade_plugin_savepoint(true, 2025090505, 'local', 'zsk_local_newsletter');
+    }
+
     return true;
 }

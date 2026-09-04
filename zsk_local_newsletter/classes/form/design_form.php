@@ -41,14 +41,20 @@ class design_form extends \moodleform {
         $mform->addElement('hidden', 'themeid', 0);
         $mform->setType('themeid', PARAM_INT);
 
-        $mform->addElement('static', 'designintro', '', get_string('design_intro', 'local_zsk_local_newsletter'));
+        $introkey = $this->_customdata['introkey'] ?? 'design_intro';
+        $mform->addElement('static', 'designintro', '', get_string($introkey, 'local_zsk_local_newsletter'));
         $mform->addElement('static', 'placeholders', '', get_string('design_placeholders', 'local_zsk_local_newsletter'));
 
         $mform->addElement('text', 'theme_name', get_string('theme_name', 'local_zsk_local_newsletter'), ['size' => 40]);
         $mform->setType('theme_name', PARAM_TEXT);
         $mform->addRule('theme_name', get_string('required'), 'required', null, 'client');
 
-        $mform->addElement('hidden', 'design_blocks', '');
+        $mform->addElement('textarea', 'design_blocks', get_string('design_blocks_field', 'local_zsk_local_newsletter'), [
+            'rows' => 2,
+            'cols' => 80,
+            'class' => 'local-zsk-nl-design-blocks-json',
+            'id' => 'id_design_blocks',
+        ]);
         $mform->setType('design_blocks', PARAM_RAW);
 
         $mform->addElement('textarea', 'design_html', get_string('design_html', 'local_zsk_local_newsletter'), [
